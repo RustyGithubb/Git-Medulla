@@ -1702,11 +1702,13 @@ name = "hub-core"
 version = "0.1.0"
 dependencies = [
  "directories",
+ "rustix 1.1.7",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "toml",
+ "windows-sys 0.59.0",
  "winreg",
 ]
 

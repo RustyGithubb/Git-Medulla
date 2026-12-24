@@ -18,7 +18,7 @@ use crate::{Error, Result};
 const CONFIG: [&str; 5] = ["core.fsmonitor=false", "filter.lfs.clean=", "filter.lfs.smudge=", "filter.lfs.process=", "filter.lfs.required=false"];
 
 /// Un dossier de travail, et ce qu'il faut neutraliser pour y lancer Git.
-struct Git<'a> {
+pub(super) struct Git<'a> {
     dir: &'a Path,
     /// Réglages `filter.*` écrits dans le dépôt lui-même : ce sont des programmes, qu'un projet reçu
     /// en archive pourrait faire lancer. Ceux de l'utilisateur, hors du dépôt, restent actifs.
@@ -26,7 +26,7 @@ struct Git<'a> {
 }
 
 impl<'a> Git<'a> {
-    fn new(dir: &'a Path) -> Result<Git<'a>> {
+    pub(super) fn new(dir: &'a Path) -> Result<Git<'a>> {
         let mut git = Git { dir, filters: Vec::new() };
         // Sortie : portée, NUL, clé, saut de ligne, valeur, NUL. Code 1 : aucun filtre.
         let out = git.run_or(&["config", "--show-scope", "--null", "--get-regexp", r"^filter\."], 1)?.unwrap_or_default();
@@ -40,7 +40,7 @@ impl<'a> Git<'a> {
         Ok(git)
     }
 
-    fn command(&self, args: &[&str]) -> Command {
+    pub(super) fn command(&self, args: &[&str]) -> Command {
         let mut c = command(self.dir, args);
         // Par l'environnement : avec `-c`, un nom de filtre contenant « = » passerait au travers.
         c.env("GIT_CONFIG_COUNT", self.filters.len().to_string());
@@ -50,12 +50,12 @@ impl<'a> Git<'a> {
         c
     }
 
-    fn run(&self, args: &[&str]) -> Result<Vec<u8>> {
+    pub(super) fn run(&self, args: &[&str]) -> Result<Vec<u8>> {
         Ok(self.run_or(args, 0)?.unwrap_or_default())
     }
 
     /// `None` si Git répond par le code `empty`, qui veut dire « rien » pour cette commande.
-    fn run_or(&self, args: &[&str], empty: i32) -> Result<Option<Vec<u8>>> {
+    pub(super) fn run_or(&self, args: &[&str], empty: i32) -> Result<Option<Vec<u8>>> {
         let out = self.command(args).output().map_err(start_error)?;
         match out.status.code() {
             Some(0) => Ok(Some(out.stdout)),
@@ -87,7 +87,7 @@ fn command(dir: &Path, args: &[&str]) -> Command {
     c
 }
 
-fn start_error(e: io::Error) -> Error {
+pub(super) fn start_error(e: io::Error) -> Error {
     if e.kind() == io::ErrorKind::NotFound {
         Error::new("Git est introuvable. Installe Git, puis relance le Hub.", e)
     } else {

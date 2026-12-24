@@ -1,11 +1,19 @@
-//! État Git d'un projet : lecture seule, sans réseau.
+//! État Git d'un projet, en lecture seule et sans réseau, et opérations longues avec le serveur.
 
 mod git;
+#[cfg(windows)]
+#[cfg_attr(not(test), expect(dead_code, reason = "première opération : tâche 2"))]
+mod job;
+#[cfg_attr(not(test), expect(dead_code, reason = "première opération : tâche 2"))]
+mod operation;
+mod redact;
 
 use std::path::Path;
 use std::time::SystemTime;
 
 use crate::Result;
+
+pub use operation::{Failure, Kind, Operation, Progress, Step};
 
 /// État local d'un projet sous Git. Le serveur n'est jamais contacté : ce qu'on sait de lui date
 /// du dernier échange fait par un autre outil.
