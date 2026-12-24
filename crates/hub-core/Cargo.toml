@@ -1,0 +1,15 @@
+[package]
+name = "hub-core"
+description = "Cœur du Hub : logique commune, sans interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+directories = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+toml = "1"
