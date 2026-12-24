@@ -4,7 +4,7 @@
 Un atelier calme : l'interface est grise, les projets apportent la couleur. En un coup d'œil on sait quels projets on a, lesquels ont des changements repérés (savoir lesquels sont à jour attend l'étape 2), et comment les ouvrir.
 
 ## Principes
-1. **Les vignettes sont les seules choses très colorées.** Le reste est monochrome ; le laiton (`accent`) et le rouge (`DANGER`) restent en liserés et petits textes. **Exception voulue par Dorian** : les post-its d'équipe, en six teintes sourdes, décoratives (aucun sens porté par la couleur).
+1. **Les vignettes, les aperçus de documents et les pages du lecteur sont les seules choses très colorées ou claires.** Le reste est monochrome ; le laiton (`accent`) et le rouge (`DANGER`) restent en liserés et petits textes. **Exception voulue par Dorian** : les post-its d'équipe, en six teintes sourdes, décoratives (aucun sens porté par la couleur). Ils imitent de vrais post-its (papier à peine incliné, texte droit, ombre, coin plié) ; avec le livre ouvert du lecteur PDF, c'est le seul endroit de l'app avec un effet de matière.
 2. **Un état = une forme, jamais la couleur seule.** L'icône seule est permise si chaque état a une forme distincte, avec bulle et nom accessible, et si les mots restent atteignables (fiche, page du projet). Les erreurs et ce qui demande une action (« Moteur introuvable ») gardent leur mot, comme les messages et les confirmations.
 3. **Mots du quotidien** : Récupérer, Envoyer, Réserver / Libérer, Version. Jamais les noms des commandes Git dans l'interface.
 4. **Lire avant d'agir** : à l'étape 1, rien n'est écrit dans les projets. Les boutons et onglets des étapes futures sont masqués, pas grisés.
@@ -31,6 +31,7 @@ Un atelier calme : l'interface est grise, les projets apportent la couleur. En u
 | Fond des panneaux | couleur fixe `#1C1C1C` (`search.rs:376`) | `SURFACE` du thème | règle 11 |
 | Voile du fond flouté | coins carrés (`search.rs:366`) | `titlebar::window_corner` | règle 12 |
 | Changement de page | aucune transition | 300 ms ease-in-out avec flou | demande de Dorian ; les panneaux superposés restent à 0,14 s |
+| Lecture d'un PDF | non repris | livre ouvert, pli et ombre, page qui tourne en 300 ms sans flou | demande de Dorian |
 | Bouton destructif | texte terracotta | liseré et texte `DANGER`, icône, séparé | distinction nette |
 
 ## Ce qui n'est pas repris
@@ -39,12 +40,15 @@ Logo et raton laveur, galerie d'onglets, détachement d'onglets, heure en haut �
 ## Identité propre
 - Laiton discret pour « il y a du nouveau » et la tuile choisie.
 - La bibliothèque est une suite d'**étagères** : dernières versions en cartes larges, projets récents (un grand, puis des jaquettes), tous les projets. La jaquette montre toujours le nom et l'état en icônes ; les images dominent.
-- La page d'un projet tient **sans onglet** : post-its, état, image et faits, dernières versions (graphe compact, agrandissable en superposition), documents.
+- La page d'un projet tient **sans onglet** : bande du projet (image portant le nom, état et faits, « Ouvrir »), documents en pages A4, post-its, puis dernières versions (graphe compact, agrandissable en superposition).
 - Une icône dessinée pour le Hub (voir `noms-et-icones.md`), sans logo Unreal, Epic ou GitHub. Les maquettes utilisent une icône « maison » provisoire.
+
+## Lecteur PDF
+Un livre ouvert posé sur le fond : deux pages à plat, un pli et une ombre discrets, et pour seul mouvement la page qui tourne. L'effet ne doit jamais gêner la lecture : texte droit, ombres dans les marges, une seule page quand la fenêtre est trop petite, pas d'animation si le système demande de réduire les mouvements. Détails dans `composants.md`, « Lecteur ».
 
 ## Tailles d'écran
 - Référence : 1024 × 640 (panneau des dernières versions et grand format + jaquettes des récents visibles sans défiler, calculé).
-- **Écart à la mise en page WorkTable, à valider** : ni la bibliothèque ni les versions en grand n'ont de colonne gauche `SIDE_W` ; la bibliothèque a des filtres en pastilles et un menu « Dossiers » dans l'en-tête, et un seul panneau, celui des dernières versions. La colonne d'image de la page projet passe de 260 à 340. Cette page n'a pas d'en-tête à onglets.
+- **Écart à la mise en page WorkTable, à valider** : ni la bibliothèque ni les versions en grand n'ont de colonne gauche `SIDE_W` ; la bibliothèque a des filtres en pastilles et un menu « Dossiers » dans l'en-tête, et un seul panneau, celui des dernières versions. La page projet n'a ni colonne gauche ni en-tête : son nom est sur l'image, dans une bande en haut, avec le retour. Cette page n'a pas d'en-tête à onglets.
 - Windows à 150 % : une fenêtre de 1024 × 640 pixels physiques ne fait que 683 × 427 points. Sous 900 points de large, les cartes rétrécissent, la recherche se replie, la page projet s'empile et défile sous l'en-tête, le panneau Réglages garde 5 % de marge sur les côtés et 6 % en haut et en bas au lieu de 16 % (**écart à la règle 9, à valider**).
 - Fenêtre minimale proposée : 683 × 427 points.
 

@@ -113,6 +113,29 @@ pub const OVERLAY_EDGE: f32 = 0.16; // REPRIS search.rs:537
 pub const FADE_S: f32 = 0.14; // REPRIS search.rs:267
 pub const PAGE_TRANSITION_S: f32 = 0.30; // NOUVEAU : ease-in-out avec flou, changement de page uniquement ; les panneaux superposés restent à FADE_S
 
+// Lecteur PDF : livre ouvert.
+pub const PAGE_TURN_S: f32 = 0.30; // ease-in-out, sans flou
+pub const PAGE_TURN_REPEAT_S: f32 = 0.15; // appuis plus rapprochés : sans animation
+pub const PAGE_TURN_BEND: f32 = 0.35; // retard du bord extérieur, en radians
+pub const PAGE_TURN_LIFT: f32 = 0.06; // agrandissement du bord en relief
+pub const PAGE_TURN_STRIPS: (usize, usize) = (24, 4); // bandes, rangées du maillage
+pub const PAGE_TURN_SHADE_ALPHA: u8 = 56; // assombrissement de la page en l'air
+pub const PAGE_CAST_ALPHA: u8 = 69; // ombre portée par la page qui tourne
+pub const PAGE_CAST_W: f32 = 0.15; // en largeurs de page
+pub const PAGE_EDGE_ALPHA: u8 = 90; // contour lissé de la page en l'air
+pub const BOOK_SHADOW: ([i8; 2], u8) = ([0, 8], 24); // (décalage, flou)
+pub const BOOK_SHADOW_ALPHA: u8 = 140;
+pub const FOLD_W: f32 = 0.07; // en largeurs de page, de chaque côté du pli
+pub const FOLD_ALPHA: u8 = 56;
+pub const FOLD_LINE_ALPHA: u8 = 72; // filet de 1 point au pli
+pub const READER_MARGIN: f32 = 16.0; // autour du livre
+pub const BOOK_MIN_PAGE_W: f32 = 300.0; // en dessous : une seule page
+pub const SINGLE_PAGE_MAX_W: f32 = 560.0; // une page en fenêtre étroite, à 100 %
+pub const PAGE_TEXTURE_MAX: u32 = 4096; // pixels par côté
+pub const PAGE_SPINNER_DELAY_S: f32 = 0.2;
+pub const READER_PAPER_META: u32 = 0x555555; // texte sur DOC_PAPER, 6,7:1
+pub const READER_ZOOM: (f32, f32, f32) = (0.5, 4.0, 0.25); // (min, max, pas)
+
 // NOUVEAU, propres au Hub.
 // Bibliothèque en étagères.
 pub const SHELF_GAP: f32 = 6.0; // entre deux étagères
@@ -132,7 +155,24 @@ pub const JACKET_H_NARROW: f32 = 208.0;
 pub const JACKET_W_NARROW: f32 = 144.0;
 pub const LIB_TITLE_SIZE: f32 = 24.0; // « Projets », en-tête sur une ligne (18.0 en étroit)
 pub const LIB_HEADER_H: f32 = 48.0;
-pub const PROJECT_SIDE_W: f32 = 340.0; // colonne d'image de la page projet
+// Bande du projet (page projet) : image, faits, bouton principal.
+pub const PROJECT_HERO_H: f32 = 182.0;
+pub const PROJECT_HERO_H_NARROW: f32 = 119.0;
+pub const PROJECT_THUMB: (f32, f32) = (480.0, 180.0);
+pub const PROJECT_THUMB_NARROW: (f32, f32) = (312.0, 117.0);
+/// Nom sur l'image : (max, min), pas de 2, 2 lignes au plus.
+pub const PROJECT_TITLE_SIZE: (f32, f32) = (56.0, 24.0);
+pub const PROJECT_TITLE_SIZE_NARROW: (f32, f32) = (36.0, 18.0);
+pub const PROJECT_TITLE_VEIL_ALPHA: u8 = 184; // BG ; TEXT à 6,8:1 sur une image blanche
+pub const PROJECT_TITLE_FADE_H: f32 = 32.0; // 20.0 en étroit
+pub const PROJECT_BACK_SIZE: f32 = 28.0; // 24.0 en étroit
+
+// Documents : aperçus en pages A4 portrait (1:1,414).
+pub const DOC_PAGE: (f32, f32) = (144.0, 204.0);
+pub const DOC_PAGE_NARROW: (f32, f32) = (100.0, 141.0);
+pub const DOC_GAP: f32 = 12.0;
+pub const DOC_RADIUS: u8 = 3;
+pub const DOC_PAPER: u32 = 0xF4F4F1; // fond des aperçus Markdown et image
 pub const STATE_ICON: f32 = 14.0;
 pub const META_ICON: f32 = 12.0;
 pub const CHIP_H: f32 = 28.0; // filtres
@@ -156,13 +196,33 @@ pub const COMPACT_ROWS: usize = 5; // changements en cours compris
 
 // Post-its.
 pub const NOTE_MAX: usize = 5;
-pub const NOTE_MAX_CHARS: usize = 140;
-pub const NOTE_H: f32 = 80.0; // 68.0 en fenêtre étroite
-pub const NOTE_H_NARROW: f32 = 68.0;
-pub const NOTE_GAP: f32 = 8.0;
-pub const NOTE_ADD_W: f32 = 40.0; // « + » ou « 5/5 »
+pub const NOTE_MAX_CHARS: usize = 70; // texte affiché, sans les adresses
+pub const NOTE_MAX_WORDS: usize = 12;
+pub const NOTE_W: f32 = 128.0;
+pub const NOTE_H: f32 = 104.0;
+pub const NOTE_W_NARROW: f32 = 100.0;
+pub const NOTE_H_NARROW: f32 = 112.0;
+pub const NOTE_GAP: f32 = 12.0;
+pub const NOTE_GAP_NARROW: f32 = 8.0;
+pub const NOTE_BAND_H: f32 = 116.0;
+pub const NOTE_BAND_H_NARROW: f32 = 124.0;
+pub const NOTE_TOP: f32 = 4.0; // haut de la note dans le bandeau ; le reste en bas pour l'ombre
+/// Degrés, papier seul (le texte reste droit) ; FNV-1a de l'identifiant de la note, modulo 6.
+pub const NOTE_ANGLES_DEG: [f32; 6] = [-1.0, -0.7, -0.5, 0.5, 0.7, 1.0];
+pub const NOTE_FOLD: f32 = 14.0; // coin bas droit replié
+pub const NOTE_FOLD_BLEND: f32 = 0.18; // blend(teinte, TEXT, …)
+pub const NOTE_SHADOW: ([i8; 2], u8) = ([1, 7], 12); // (décalage, flou)
+pub const NOTE_SHADOW_LIFTED: ([i8; 2], u8) = ([1, 10], 18);
+pub const NOTE_SHADOW_ALPHA: u8 = 150;
+pub const NOTE_ADD_W: f32 = 40.0; // « + » ou « 5/5 » (32.0 en étroit)
 pub const NOTE_EMPTY_H: f32 = 28.0; // bandeau sans note
-pub const NOTE_RADIUS: u8 = 6;
+pub const NOTE_TEXT_SIZE: f32 = 12.0;
+pub const NOTE_LINE_H: f32 = 18.0; // 17.0 en étroit
+pub const NOTE_ROWS: usize = 4;
+pub const NOTE_ROWS_NARROW: usize = 5;
+pub const NOTE_LINK_SIZE: f32 = 15.0; // Inter Bold, souligné
+pub const NOTE_LINK_HIT_H: f32 = 24.0;
+pub const NOTE_URL_MAX: usize = 500; // l'adresse ne compte pas dans NOTE_MAX_CHARS
 pub const SWATCH: f32 = 28.0;
 
 pub const BADGE_H: f32 = 22.0; // page d'un projet
