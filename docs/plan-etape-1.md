@@ -43,7 +43,7 @@ Ordre : T1 à T6 donnent une première version utilisable (lister et ouvrir ses 
 - **Fichiers :** `crates/hub-core/src/projects/{mod.rs, scan.rs, uproject.rs}`, `tests/fixtures/projets/…`, `crates/hub-core/tests/scan.rs`.
 - **Test automatique :** sur les fixtures, la liste exacte attendue est trouvée.
   - Les `.uproject` placés dans `Binaries`, `Intermediate`, `Saved` et `DerivedDataCache` sont ignorés.
-  - Cas couverts : accents, espaces, chemin long, JSON invalide (projet signalé, scan poursuivi), dossier inexistant, lien symbolique en boucle, annulation.
+  - Cas couverts : accents, espaces, chemin long, JSON invalide (projet signalé, scan poursuivi), dossier inexistant, lien symbolique en boucle (les liens vers des dossiers ne sont pas suivis, sauf un dossier choisi), annulation.
   - L'empreinte des fixtures (liste, tailles, dates, contenu) est identique avant et après.
 - **Vérification Dorian :** aucune à ce stade.
 - **Dépendances :** T1.

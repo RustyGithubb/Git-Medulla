@@ -23,6 +23,6 @@
 ## Comparaison Gardien DA / inventaire
 
 - **Deux défauts de WorkTable à ne pas recopier** : fond de panneau en couleur fixe (`search.rs:376`) et voile à coins carrés (`search.rs:366`). Vérifiés dans le code, ajoutés à l'inventaire.
-- **« À jour » dans les maquettes** : impossible à affirmer à l'étape 1. Badge à remplacer (« Aucun changement local » et « Serveur non vérifié »).
+- **« À jour » dans les maquettes** : impossible à affirmer à l'étape 1. Badges remplacés par « Aucun changement local » et « Serveur non vérifié ».
 - **Thèmes** : les contrastes ne sont calculés que pour Monochrome. Garder les 12 thèmes demande de vérifier les 11 autres.
 - **Focus clavier** : absent des éléments peints à la main de WorkTable, à ajouter partout.

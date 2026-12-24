@@ -30,15 +30,20 @@ Largeur 240 min (grille `auto-fill`), écart 12, rayon 12, fond `BG` dans le pan
 
 ## Badges d'état
 Hauteur 22, rayon 11, texte 12, icône 13.
-| Badge | Icône | Liseré / texte |
-|---|---|---|
-| À jour | coche | `BORDER` / `TEXT` |
-| N changements locaux | crayon | `BORDER` / `TEXT` |
-| Nouveautés sur le serveur | flèche vers le bas | `accent` |
-| Sans Git | cercle pointillé | pointillé / `TEXT_MUTED` |
-| Moteur introuvable | triangle | `DANGER` (s'ajoute à l'état Git) |
-| État illisible | triangle | `DANGER` |
-| En cours de lecture | indicateur tournant + mot | `BORDER` / `TEXT` |
+| Badge | Icône | Liseré / texte | Étape |
+|---|---|---|---|
+| Aucun changement local | coche | `BORDER` / `TEXT` | 1 |
+| N changements locaux | crayon | `BORDER` / `TEXT` | 1 et 2 |
+| Versions non envoyées | flèche vers le haut | `BORDER` / `TEXT` | 1 et 2 |
+| Nouveautés déjà repérées (retard sur la dernière référence connue) | flèche vers le bas | `accent` | 1 |
+| À jour | coche | `BORDER` / `TEXT` | 2 seulement |
+| Nouveautés sur le serveur | flèche vers le bas | `accent` | 2 seulement |
+| Sans Git | cercle pointillé | pointillé / `TEXT_MUTED` | 1 et 2 |
+| Moteur introuvable | triangle | `DANGER` (s'ajoute à l'état Git) | 1 et 2 |
+| État Git indisponible (détail replié) | triangle | `DANGER` | 1 et 2 |
+| En cours de lecture | indicateur tournant + mot | `BORDER` / `TEXT` | 1 et 2 |
+
+Étape 1 : le serveur n'est pas contacté. Tout projet avec un serveur distant porte en complément « Serveur non vérifié » (icône nuage + mots, sans cadre, 11 `TEXT_FAINT`) ; la page du projet y ajoute la date de la dernière récupération.
 
 « Les deux à la fois » = les deux badges côte à côte.
 

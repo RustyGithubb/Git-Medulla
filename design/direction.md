@@ -1,7 +1,7 @@
 # Direction artistique : UE Hub (nom provisoire)
 
 ## Intentions
-Un atelier calme : l'interface est grise, les projets apportent la couleur. En un coup d'œil on sait quels projets on a, lesquels ne sont pas à jour, et comment les ouvrir.
+Un atelier calme : l'interface est grise, les projets apportent la couleur. En un coup d'œil on sait quels projets on a, lesquels ont des changements repérés (savoir lesquels sont à jour attend l'étape 2), et comment les ouvrir.
 
 ## Principes
 1. **Les vignettes sont les seules choses très colorées.** Le reste est monochrome ; le laiton (`accent`) et le rouge (`DANGER`) restent en liserés et petits textes.
@@ -46,6 +46,6 @@ Logo et raton laveur, galerie d'onglets, détachement d'onglets, heure en haut �
 - Fenêtre minimale proposée : 683 × 427 points.
 
 ## Étape 1 : points de vigilance pour le code
-- Lire l'état Git sans écrire : `git --no-optional-locks status`. Pas de `fetch` (il écrit dans `.git`) : « Nouveautés sur le serveur » reflète la dernière récupération faite hors du Hub, et la date est affichée.
+- Lire l'état Git sans écrire : `git --no-optional-locks status`. Pas de `fetch` (il écrit dans `.git`) : « Nouveautés déjà repérées » reflète la dernière récupération faite hors du Hub, la date est affichée et « Serveur non vérifié » l'accompagne.
 - Ouvrir un projet dans Unreal peut écrire dans le projet : c'est l'éditeur, pas le Hub.
 - Scan, tailles, rendu PDF et décodage d'image dans des fils à part, avec progression et annulation.
