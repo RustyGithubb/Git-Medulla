@@ -282,3 +282,24 @@ Dans les trois derniers cas, ni pages ni zoom dans la ligne d'outils.
 | Page haut / Page bas, ← → | page du PDF (flèches : à 100 % ou moins) |
 
 Aucun raccourci pour les Réglages (règle 9) : la pilule ⚙️ doit être atteignable par Tab.
+
+## Étape 2 : nouveaux composants
+Maquettes : `connexion.html`, `clonage.html`, `envoi.html`, `conflit.html`, `versions.html` (proposition : `projet.html` n'est pas modifié).
+
+**Panneaux** : Cloner, Changements et Deux versions sont des panneaux larges (mêmes règles que « Versions en grand »), en-tête fixe « projet / titre », pied fixe (phrase d'aide à gauche, actions à droite). Sous 900 points : marges 5 % et 6 %, les deux colonnes s'empilent et défilent ensemble. La connexion du compte est la section « Compte » du panneau Réglages.
+
+**Code de connexion** : 8 cases de 38 × 48 (étroit 32 × 40) en Hack 30 (24) gras, fond `BG`, liseré `CONTROL_BORDER`, tiret au milieu ; sélectionnable, bouton « Copier le code », nom accessible « Code XXXX-XXXX ».
+
+**Bandeau d'avertissement** : bandeau à liseré et icône `accent`, titre gras, explication 12 `TEXT_MUTED`. L'erreur garde le liseré `DANGER`.
+
+**Progression** : indicateur, phrase, temps restant estimé ; barre de 6, pourcentage, « Annuler ».
+
+**Étapes** : « Vérifier le serveur, Récupérer, Envoyer » en pastilles numérotées de 24 ; en cours : liseré `TEXT` 2 et indicateur ; faite : coche et « fait ».
+
+**Ligne de fichier** : case à cocher, icône plus / crayon / moins, nom et dossier, état et taille en toutes lettres à droite.
+
+**Choix de version** : deux cartes à bouton radio côte à côte ; choisie : liseré `TEXT` 2, coche et « Choisie ». Dessous, le dossier des copies de secours. Le choix ne remplace rien ; seul le bouton destructif « Remplacer et continuer », confirmé, le fait.
+
+**Initiales** : rond de 20, 24 ou 48, fond `SURFACE_HI`, liseré `CONTROL_BORDER`, nom complet en bulle et nom accessible.
+
+**Dernières versions (étape 2)** : initiales de l'auteur à la place du nom ; compteurs « flèche basse + n » (`accent`) et « flèche haute + n » à côté du titre ; flèche basse au bout des versions pas encore récupérées. « Vérifié à » avec bouton « Vérifier le serveur » remplace « Serveur non vérifié ». « Récupérer » et « Envoyer » (boutons secondaires avec nombre) sous l'état, dans la bande du projet ; « Ouvrir » reste la seule action principale.
