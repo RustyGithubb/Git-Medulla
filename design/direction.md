@@ -31,7 +31,7 @@ Un atelier calme : l'interface est grise, les projets apportent la couleur. En u
 | Fond des panneaux | couleur fixe `#1C1C1C` (`search.rs:376`) | `SURFACE` du thème | règle 11 |
 | Voile du fond flouté | coins carrés (`search.rs:366`) | `titlebar::window_corner` | règle 12 |
 | Changement de page | aucune transition | 300 ms ease-in-out avec flou | demande de Dorian ; les panneaux superposés restent à 0,14 s |
-| Lecture d'un PDF | non repris | livre ouvert, pli et ombre, page qui tourne en 300 ms sans flou | demande de Dorian |
+| Lecture d'un PDF | non repris | livre ouvert, pli et ombre, page qui tourne en 450 ms sans flou | demande de Dorian |
 | Bouton destructif | texte terracotta | liseré et texte `DANGER`, icône, séparé | distinction nette |
 
 ## Ce qui n'est pas repris

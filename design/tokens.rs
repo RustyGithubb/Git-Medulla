@@ -114,7 +114,7 @@ pub const FADE_S: f32 = 0.14; // REPRIS search.rs:267
 pub const PAGE_TRANSITION_S: f32 = 0.30; // NOUVEAU : ease-in-out avec flou, changement de page uniquement ; les panneaux superposés restent à FADE_S
 
 // Lecteur PDF : livre ouvert.
-pub const PAGE_TURN_S: f32 = 0.30; // ease-in-out, sans flou
+pub const PAGE_TURN_S: f32 = 0.45; // ease-in-out, sans flou
 pub const PAGE_TURN_REPEAT_S: f32 = 0.15; // appuis plus rapprochés : sans animation
 pub const PAGE_TURN_BEND: f32 = 0.35; // retard du bord extérieur, en radians
 pub const PAGE_TURN_LIFT: f32 = 0.06; // agrandissement du bord en relief

@@ -236,7 +236,7 @@ Le dégradé tient dans la marge habituelle d'une page A4 (20 mm, soit 9,5 %). M
 - Au-delà de 100 %, la mise en page (une ou deux pages) ne change pas, la scène défile dans les deux sens.
 
 ### Tourner les pages
-- **300 ms ease-in-out** (`PAGE_TURN_S`, `emath::easing::cubic_in_out`), sans flou : le flou des passages de page de l'app rendrait le texte illisible et coûterait cher.
+- **450 ms ease-in-out** (`PAGE_TURN_S`, `emath::easing::cubic_in_out`), sans flou : le flou des passages de page de l'app rendrait le texte illisible et coûterait cher.
 - **En avant** : la page de droite pivote autour du pli, de 0 à 180° ; son verso est la page de gauche suivante. Le bord extérieur traîne de 0,35 rad au plus (page souple) et grandit de 6 % au plus (relief). Elle s'assombrit jusqu'à alpha 56 et porte une ombre (alpha 69, 15 % d'une page) sur la page qu'elle découvre. **En arrière** : le même mouvement à l'envers.
 - **Une seule page** (étroit, diapositives) : la page pivote autour de son bord gauche de 0 à 90°, à plat, et découvre la suivante ; en arrière, la précédente se rabat de 90 à 0°.
 - **Tourner vite** : une seule page en l'air. Nouvel appui pendant le mouvement : la page en cours se pose aussitôt, la suivante part. Sens inverse : la même page revient depuis sa position, sans saut. Appuis à moins de 150 ms (touche maintenue) : changement sans animation. Le numéro suit chaque appui, sans attendre.

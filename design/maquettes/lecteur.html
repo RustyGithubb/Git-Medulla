@@ -171,7 +171,7 @@ usure  = 0.05</code></pre><p>Voir aussi <a style="color:var(--link)" href="#pdf"
 const A4=[595,842],SLIDE=[960,540];
 const DOCS={gdd:{n:50},une:{n:1},diapos:{n:12,size:()=>SLIDE},
  tailles:{n:6,size:i=>i===3?[842,595]:i===4?[420,595]:A4}};
-const M=16,MIN_W=300,SINGLE_MAX=560,STRIPS=24,BEND=.35,LIFT=.06,FOLD_W=.07,TURN=300;
+const M=16,MIN_W=300,SINGLE_MAX=560,STRIPS=24,BEND=.35,LIFT=.06,FOLD_W=.07,TURN=450;
 const sizeOf=(d,i)=>d.size?d.size(i):A4;
 const WORDS='La lanterne éclaire un cône devant le personnage et s’use quand on court. Chaque brasero rallume la mèche, mais signale la position aux gardiens du port. Le joueur choisit donc entre voir loin et rester discret. Les quais, les hangars et les grues forment trois zones ouvertes, reliées par des passerelles.'.split(' ');
 const HEADS=['Boucle de jeu','Lumière et ombre','Le port','Gardiens','Progression','Sons et ambiance','Interface','Commandes'];
