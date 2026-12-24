@@ -9,6 +9,7 @@ use std::time::SystemTime;
 use crate::markdown;
 use eframe::egui::{self, ColorImage};
 use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::page::Page;
 use hayro::hayro_syntax::{LoadPdfError, Pdf};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
@@ -69,21 +70,21 @@ impl Previews {
 
 fn preview(document: &Document, size: (u32, u32)) -> Result<Preview, String> {
     guarded(&document.path, || match document.kind {
-        Kind::Pdf => pdf_page(&document.path, size).map(Preview::Page),
+        Kind::Pdf => first_page(&document.path, size).map(Preview::Page),
         Kind::Image => decode(&document.path).map(|i| Preview::Page(to_egui(&reduced(&i, size)))),
         Kind::Markdown | Kind::Other => beginning(&document.path).map(Preview::Text),
     })
 }
 
 /// Un fichier piégé ou abîmé donne une erreur, jamais un arrêt de l'app.
-fn guarded<T>(file: &Path, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+pub fn guarded<T>(file: &Path, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     if documents::is_missing_lfs(file) {
         return Err(t!("Pas encore récupéré", "Not downloaded yet").to_owned());
     }
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(damaged()))
 }
 
-fn damaged() -> String {
+pub fn damaged() -> String {
     t!("Fichier abîmé", "Damaged file").to_owned()
 }
 
@@ -91,19 +92,23 @@ fn unreadable(_: std::io::Error) -> String {
     t!("Fichier inaccessible", "File not accessible").to_owned()
 }
 
-/// Au-delà, le PDF n'est pas chargé en mémoire pour un simple aperçu.
+/// Au-delà, le PDF n'est pas chargé en mémoire.
 const PDF_MAX: u64 = 512 << 20;
 
-/// Première page, à la plus grande taille qui tient dans `size`.
-fn pdf_page(file: &Path, size: (u32, u32)) -> Result<ColorImage, String> {
+/// Un PDF sans page est une erreur : un fichier coupé en route s'ouvre ainsi.
+pub fn open_pdf(file: &Path) -> Result<Pdf, String> {
     if file.metadata().map_err(unreadable)?.len() > PDF_MAX {
-        return Err(t!("Trop gros pour un aperçu", "Too large for a preview").to_owned());
+        return Err(t!("PDF trop gros pour le Hub", "PDF too large for the Hub").to_owned());
     }
     let pdf = Pdf::new(std::fs::read(file).map_err(unreadable)?).map_err(|e| match e {
         LoadPdfError::Decryption(_) => t!("Protégé par un mot de passe", "Password protected").to_owned(),
         LoadPdfError::Invalid => damaged(),
     })?;
-    let page = pdf.pages().first().ok_or_else(|| t!("Aucune page", "No page").to_owned())?;
+    if pdf.pages().is_empty() { Err(t!("Aucune page", "No page").to_owned()) } else { Ok(pdf) }
+}
+
+/// Page à la plus grande taille qui tient dans `size`.
+pub fn pdf_image(page: &Page, size: (u32, u32)) -> Result<ColorImage, String> {
     let (w, h) = page.render_dimensions();
     let scale = (size.0 as f32 / w).min(size.1 as f32 / h);
     if !(scale.is_finite() && scale > 0.0 && w * scale >= 1.0 && h * scale >= 1.0) {
@@ -112,6 +117,10 @@ fn pdf_page(file: &Path, size: (u32, u32)) -> Result<ColorImage, String> {
     let settings = PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE };
     let image = hayro::render(page, &RenderCache::new(), &InterpreterSettings::default(), &RenderSettings::default(), &settings);
     Ok(ColorImage::from_rgba_premultiplied([image.width().into(), image.height().into()], image.data_as_u8_slice()))
+}
+
+fn first_page(file: &Path, size: (u32, u32)) -> Result<ColorImage, String> {
+    pdf_image(&open_pdf(file)?.pages()[0], size)
 }
 
 /// Au-delà, l'image décodée prendrait trop de mémoire.

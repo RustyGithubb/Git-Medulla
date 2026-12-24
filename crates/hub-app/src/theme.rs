@@ -27,6 +27,7 @@ colors! {
     CONTROL_BORDER = 0x787878;
     TEXT_DISABLED = 0x666666;
     DOC_PAPER = 0xF4F4F1;
+    PAPER_META = 0x555555;
 }
 
 /// Espace à gauche pour que la barre flottante ne recouvre jamais le contenu.

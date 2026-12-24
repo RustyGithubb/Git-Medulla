@@ -11,6 +11,7 @@ mod library;
 mod markdown;
 mod matiere;
 mod overlay;
+mod pdf;
 mod prefs;
 mod render;
 mod settings;

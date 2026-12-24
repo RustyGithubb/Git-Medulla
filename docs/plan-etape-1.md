@@ -149,7 +149,7 @@ Ordre : T1 à T6 donnent une première version utilisable (lister et ouvrir ses 
 
 - **Objectif :** lister les documents, les chercher par nom, lire PNG et JPG avec zoom, ouvrir les autres formats avec l'app du système.
 - **Fichiers :** `crates/hub-core/src/documents.rs`, `crates/hub-app/src/render.rs`, `crates/hub-app/src/library/{documents.rs, reader.rs}`.
-- **Contenu :** tout le projet est parcouru, sauf les dossiers cachés et les quatre dossiers ignorés ; `Docs/` vient en premier, puis les plus récents (2 000 documents au plus). Première page des PDF avec `hayro`, début des Markdown. Seuls des formats de documents connus sont listés et ouverts, jamais un programme. En attendant T12, les PDF s'ouvrent avec l'app du système.
+- **Contenu :** tout le projet est parcouru, sauf les dossiers cachés et les quatre dossiers ignorés ; `Docs/` vient en premier, puis les plus récents (2 000 documents au plus). Première page des PDF avec `hayro`, début des Markdown. Seuls des formats de documents connus sont listés et ouverts, jamais un programme.
 - **Test automatique :** l'index classe PDF, image, Markdown et autre, et exclut les quatre dossiers ignorés. La recherche trouve sans tenir compte de la casse. Une image 4K générée est décodée hors du fil d'interface, et une image corrompue donne une erreur.
 - **Vérification Dorian :** ouvrir une image 4K, zoomer, redimensionner pendant le chargement, ouvrir un `.docx` hors de l'app.
 - **Dépendances :** T9.
@@ -166,7 +166,8 @@ Ordre : T1 à T6 donnent une première version utilisable (lister et ouvrir ses 
 ### T12. Lecteur PDF et clôture de l'étape
 
 - **Objectif :** lire un PDF avec zoom sans figer, puis vérifier les critères de l'étape.
-- **Fichiers :** `crates/hub-app/src/reader/pdf.rs`, `Cargo.toml`, licences de la bibliothèque retenue, `docs/installation.md` si elle demande un fichier natif.
+- **Fichiers :** `crates/hub-app/src/{pdf.rs, library/reader/pdf.rs}`, `docs/licences/`. `hayro` ne demande aucun fichier natif.
+- **Contenu :** livre ouvert selon `design/maquettes/lecteur.html`, première page seule comme une couverture (choix de Dorian), pages qui tournent en 450 ms.
 - **Test automatique :** le PDF de 50 pages donne 50 pages, la première est rendue hors du fil d'interface et le rendu s'annule à la fermeture. Un PDF corrompu ou protégé donne un message en français.
 - **Vérification Dorian :**
   - PDF de 50 pages et image 4K fluides, réseau coupé.

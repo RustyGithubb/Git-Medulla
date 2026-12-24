@@ -51,6 +51,7 @@ pub fn search_field(ui: &mut egui::Ui, query: &mut String, width: f32, label: &s
     let edit = egui::TextEdit::singleline(query).hint_text("Ctrl+F").margin(egui::Margin { left: 28, right: 8, top: 6, bottom: 6 });
     let mut resp = ui.add_sized([width, 30.0], edit);
     let icon = egui::Rect::from_center_size(resp.rect.left_center() + egui::vec2(16.0, 0.0), egui::Vec2::splat(14.0));
+    theme::focus_ring(ui.painter(), &resp, resp.rect, 8);
     icons::paint(ui.painter(), icon, &icons::SEARCH, theme::TEXT_FAINT());
     // Réglages ouverts par-dessus : le clavier est pour eux.
     if ui.memory(|m| m.top_modal_layer().is_none()) {

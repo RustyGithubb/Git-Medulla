@@ -209,7 +209,7 @@ impl Docs {
                 visible.insert(key);
             }
             let mut tip = format!("{}\n{date}", d.place);
-            if matches!(d.kind, Kind::Pdf | Kind::Other) {
+            if d.kind == Kind::Other {
                 tip += t!("\nS'ouvre avec l'application par défaut", "\nOpens with the default app");
             }
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {

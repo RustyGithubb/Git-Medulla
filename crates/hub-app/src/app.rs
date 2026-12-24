@@ -132,7 +132,8 @@ impl eframe::App for App {
 
         let (left, right) = if window.width() < theme::NARROW_W { (theme::CONTENT_LEFT_NARROW, 16) } else { (theme::CONTENT_LEFT_INSET, 32) };
         let reading = matches!(self.page, Page::Document { .. });
-        let margin = if reading { Margin { left: 16, right: 16, top: 36, bottom: 16 } } else { Margin { left, right, top: 36, bottom: 32 } };
+        let margin =
+            if reading { Margin { left: 16, right: 16, top: if self.prefs.system_frame { 8 } else { 36 }, bottom: 16 } } else { Margin { left, right, top: 36, bottom: 32 } };
         let bg = egui::Frame::new().corner_radius(corner).stroke(titlebar::window_stroke(&ctx)).inner_margin(margin);
         egui::CentralPanel::no_frame().frame(bg).show(ui, |ui| {
             if let Some(t) = &self.transition {

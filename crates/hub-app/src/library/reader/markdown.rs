@@ -37,6 +37,8 @@ pub(super) struct View {
     linked: Vec<bool>,
     /// Dossier du projet.
     root: PathBuf,
+    /// Pas encore affiché : egui garde le défilement du document précédent.
+    fresh: bool,
 }
 
 enum Slot {
@@ -57,7 +59,7 @@ struct Env<'a> {
 impl View {
     pub fn new(blocks: Vec<Block>, root: PathBuf) -> View {
         let linked = blocks.iter().map(has_link).collect();
-        View { blocks, heights: Vec::new(), laid_out: (0.0, 0.0), top: (0, 0.0), images: HashMap::new(), sizes: HashMap::new(), linked, root }
+        View { blocks, heights: Vec::new(), laid_out: (0.0, 0.0), top: (0, 0.0), images: HashMap::new(), sizes: HashMap::new(), linked, root, fresh: true }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -77,7 +79,11 @@ impl View {
         let (blocks, linked, heights, top) = (&self.blocks, &self.linked, &mut self.heights, &mut self.top);
         let gap = GAP * zoom;
         ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
-            egui::ScrollArea::vertical().id_salt("texte").auto_shrink(false).show(ui, |ui| {
+            let mut scroll = egui::ScrollArea::vertical().id_salt("texte").auto_shrink(false);
+            if std::mem::take(&mut self.fresh) {
+                scroll = scroll.vertical_scroll_offset(0.0);
+            }
+            scroll.show(ui, |ui| {
                 scroll_keys(ui, area.height());
                 let start = ui.cursor().min + vec2(((area.width() - width) / 2.0).floor(), 8.0);
                 let clip = ui.clip_rect();
@@ -315,7 +321,8 @@ fn links(ui: &egui::Ui, text: &[Span], galley: &Galley, at: Vec2, env: &mut Env)
             };
             let label: String = part.iter().map(|s| s.text.as_str()).collect();
             let mut whole: Option<egui::Response> = None;
-            for (n, rect) in line_rects(galley, start..end).into_iter().enumerate() {
+            let rects = line_rects(galley, start..end);
+            for (n, rect) in rects.iter().enumerate() {
                 let sense = if n == 0 { Sense::click() } else { Sense::CLICK };
                 let rect = rect.translate(at);
                 ui.painter().hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0, theme::LINK()));
@@ -325,7 +332,9 @@ fn links(ui: &egui::Ui, text: &[Span], galley: &Galley, at: Vec2, env: &mut Env)
                     if resp.gained_focus() {
                         ui.scroll_to_rect(resp.rect.expand(24.0), None);
                     }
-                    theme::focus_ring(ui.painter(), &resp, resp.rect, 2);
+                    for r in &rects {
+                        theme::focus_ring(ui.painter(), &resp, r.translate(at), 2);
+                    }
                 }
                 whole = Some(match whole {
                     Some(w) => w.union(resp),
@@ -530,6 +539,23 @@ mod tests {
             frame(&ctx, &mut view, 300.0, vec![]);
             assert_eq!(frame(&ctx, &mut view, 300.0, key(Key::Enter)), Some(Link::File(root.join(format!("{name}.md")))));
         }
+    }
+
+    #[test]
+    fn un_nouveau_document_s_ouvre_en_haut() {
+        let root = std::env::temp_dir();
+        let new = || View::new(crate::markdown::parse(&"texte\n\n".repeat(200), &root, &root).unwrap(), root.clone());
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let end = vec![egui::Event::Key { key: Key::End, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }];
+        let mut first = new();
+        frame(&ctx, &mut first, 300.0, vec![]);
+        frame(&ctx, &mut first, 300.0, end);
+        (0..100).for_each(|_| _ = frame(&ctx, &mut first, 300.0, vec![]));
+        assert!(first.top.0 > 100, "{:?}", first.top);
+        let mut second = new();
+        (0..3).for_each(|_| _ = frame(&ctx, &mut second, 300.0, vec![]));
+        assert_eq!(second.top.0, 0);
     }
 
     /// Une image n'est lue qu'une fois à l'écran, et jamais à travers un lien du disque.

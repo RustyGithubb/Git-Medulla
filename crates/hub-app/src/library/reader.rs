@@ -1,6 +1,7 @@
-//! Lecteur d'images et de Markdown : le document, une ligne d'outils, rien d'autre.
+//! Lecteur d'images, de Markdown et de PDF : le document, une ligne d'outils, rien d'autre.
 
 mod markdown;
+mod pdf;
 
 use std::path::{Path, PathBuf};
 
@@ -12,6 +13,7 @@ use super::Library;
 use crate::app::Page;
 use crate::jobs::{Job, Poll};
 use crate::markdown::{Block, Link};
+use crate::pdf::{Book, Event};
 use crate::{icons, render, theme, widgets};
 
 const ZOOM: (f32, f32) = (0.5, 4.0);
@@ -41,11 +43,14 @@ enum Loading {
     Image(Job<Result<render::Picture, String>>),
     /// Avec le dossier du projet.
     Text(Job<Result<Vec<Block>, String>>, PathBuf),
+    /// Vide une fois le livre remis à son affichage.
+    Pdf(Option<Book>),
 }
 
 enum Content {
     Image(Picture),
     Text(markdown::View),
+    Pdf(Box<pdf::View>),
 }
 
 pub(super) struct Reader {
@@ -56,12 +61,17 @@ pub(super) struct Reader {
     zoom: Option<f32>,
     pan: Vec2,
     query: String,
+    /// Champ de recherche déplié, en fenêtre étroite.
+    searching: bool,
 }
 
 impl Reader {
     fn new(ctx: &egui::Context, project: &Path, file: &Path) -> Reader {
         let path = file.to_path_buf();
-        let job = if documents::kind(file) == Some(Kind::Markdown) {
+        let kind = documents::kind(file);
+        let job = if kind == Some(Kind::Pdf) {
+            Loading::Pdf(Some(Book::open(ctx, file)))
+        } else if kind == Some(Kind::Markdown) {
             let root = project.parent().unwrap_or(project).to_path_buf();
             let dir = root.clone();
             Loading::Text(Job::start(ctx, move || render::markdown(&path, &dir)), root)
@@ -69,11 +79,11 @@ impl Reader {
             let max = ctx.input(|i| i.max_texture_side) as u32;
             Loading::Image(Job::start(ctx, move || render::picture(&path, max)))
         };
-        Reader { file: file.to_path_buf(), job: Some(job), content: None, zoom: None, pan: Vec2::ZERO, query: String::new() }
+        Reader { file: file.to_path_buf(), job: Some(job), content: None, zoom: None, pan: Vec2::ZERO, query: String::new(), searching: false }
     }
 
     fn update(&mut self, ctx: &egui::Context) {
-        let result = match &self.job {
+        let result = match &mut self.job {
             None => return,
             Some(Loading::Image(job)) => match job.poll() {
                 Poll::Waiting => return,
@@ -84,6 +94,15 @@ impl Reader {
                 Poll::Waiting => return,
                 Poll::Done(r) => r.map(|b| Content::Text(markdown::View::new(b, root.clone()))),
                 Poll::Lost => Err(t!("Lecture interrompue", "Reading interrupted").to_owned()),
+            },
+            Some(Loading::Pdf(book)) => match book.as_ref().map_or(Err(()), Book::event) {
+                Ok(Some(Event::Opened(Ok(sizes)))) => {
+                    let Some(book) = book.take() else { return };
+                    Ok(Content::Pdf(Box::new(pdf::View::new(book, sizes))))
+                }
+                Ok(Some(Event::Opened(Err(e)))) => Err(e),
+                Ok(_) => return,
+                Err(()) => Err(t!("Lecture interrompue", "Reading interrupted").to_owned()),
             },
         };
         self.job = None;
@@ -131,9 +150,9 @@ impl Library {
         Page::Project(project.to_path_buf())
     }
 
-    /// Image et Markdown : dans le Hub. Autres formats : avec l'application du système.
+    /// Image, Markdown et PDF : dans le Hub. Autres formats : avec l'application du système.
     pub(super) fn open_document(&mut self, project: &Path, file: &Path) -> Option<Page> {
-        if matches!(documents::kind(file), Some(Kind::Image | Kind::Markdown)) {
+        if matches!(documents::kind(file), Some(Kind::Image | Kind::Markdown | Kind::Pdf)) {
             self.open_error = None;
             return Some(Page::Document { project: project.to_path_buf(), file: file.to_path_buf() });
         }
@@ -166,11 +185,31 @@ fn toolbar(ui: &mut egui::Ui, reader: &mut Reader, docs: Option<&super::document
             ui.add(egui::Label::new(RichText::new(&name).font(theme::title_font(14.0))).truncate()).on_hover_text(reader.file.display().to_string());
         });
         let start = ui.cursor().left();
-        if ready {
-            zoom_buttons(ui, reader, narrow);
+        if let Some(Ok(Content::Pdf(view))) = &mut reader.content {
+            page_buttons(ui, view, narrow);
         }
-        let field = widgets::search_field(ui, &mut reader.query, if narrow { 110.0 } else { 170.0 }, t!("Fichier par nom (Ctrl+F)", "File by name (Ctrl+F)"));
-        results(ui, reader, docs, &field, action);
+        // En fenêtre étroite, la recherche se replie en loupe ; dépliée, elle prend la place du zoom.
+        let folded = narrow && !reader.searching && reader.query.is_empty();
+        if ready {
+            let (steps, reset) = if !narrow || folded { zoom_buttons(ui, narrow) } else { (0, false) };
+            zoom_keys(ui, reader, steps, reset);
+        }
+        let tip = t!("Fichier par nom (Ctrl+F)", "File by name (Ctrl+F)");
+        if folded {
+            let keys = ui.memory(|m| m.top_modal_layer().is_none()) && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F));
+            reader.searching = icons::small_button(ui, &icons::SEARCH, tip, true).clicked() || keys;
+        } else {
+            let field = widgets::search_field(ui, &mut reader.query, 170.0, tip);
+            if field.lost_focus() {
+                reader.searching = false;
+            } else if field.has_focus() {
+                reader.searching = true;
+            } else if narrow && reader.searching {
+                // Il vient d'être déplié.
+                field.request_focus();
+            }
+            results(ui, reader, docs, &field, action);
+        }
         let tip = t!("Ouvrir avec l'application par défaut", "Open with the default app");
         let open = if narrow { icons::small_button(ui, &icons::ELSEWHERE, tip, true) } else { ui.button(t!("Ouvrir ailleurs", "Open elsewhere")).on_hover_text(tip) };
         if open.clicked() {
@@ -185,19 +224,53 @@ fn toolbar(ui: &mut egui::Ui, reader: &mut Reader, docs: Option<&super::document
     row.response.rect.bottom() + 8.0
 }
 
-fn zoom_buttons(ui: &mut egui::Ui, reader: &mut Reader, narrow: bool) {
+/// Page précédente, numéro, page suivante.
+fn page_buttons(ui: &mut egui::Ui, view: &mut pdf::View, narrow: bool) {
+    let button = |ui: &mut egui::Ui, view: &mut pdf::View, forward: bool| {
+        let can = view.can_turn(forward);
+        let tip = match (forward, can) {
+            (true, true) => t!("Page suivante (Page bas, →)", "Next page (Page Down, →)"),
+            (true, false) => t!("Dernière page", "Last page"),
+            (false, true) => t!("Page précédente (Page haut, ←)", "Previous page (Page Up, ←)"),
+            (false, false) => t!("Première page", "First page"),
+        };
+        if icons::small_button(ui, if forward { &icons::NEXT } else { &icons::BACK }, tip, can).clicked() {
+            view.turn(ui.ctx(), forward);
+        }
+    };
+    button(ui, view, false);
+    let width = if narrow { 72.0 } else { 120.0 };
+    ui.allocate_ui_with_layout(vec2(width, 28.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| ui.label(view.label(narrow)));
+    button(ui, view, true);
+}
+
+/// Paliers demandés, et retour à la taille ajustée.
+fn zoom_buttons(ui: &mut egui::Ui, narrow: bool) -> (i32, bool) {
     let mut steps = 0;
-    if ui.button("−").on_hover_text(t!("Zoom arrière (Ctrl+−)", "Zoom out (Ctrl+−)")).clicked() {
+    if icons::small_button(ui, &icons::MINUS, t!("Zoom arrière (Ctrl+−)", "Zoom out (Ctrl+−)"), true).clicked() {
         steps -= 1;
     }
-    let shown = ui.data(|d| d.get_temp::<f32>(zoom_key())).unwrap_or(1.0);
+    let shown = shown_zoom(ui);
     ui.allocate_ui_with_layout(vec2(48.0, 28.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| ui.label(format!("{:.0} %", shown * 100.0)));
-    if ui.button("+").on_hover_text(t!("Zoom avant (Ctrl++)", "Zoom in (Ctrl++)")).clicked() {
+    if icons::small_button(ui, &icons::PLUS, t!("Zoom avant (Ctrl++)", "Zoom in (Ctrl++)"), true).clicked() {
         steps += 1;
     }
-    let tip = t!("Ajuster à la fenêtre (Ctrl+0)", "Fit to window (Ctrl+0)");
-    let fit = if narrow { icons::small_button(ui, &icons::FIT, tip, true) } else { ui.button(t!("Ajuster", "Fit")).on_hover_text(tip) };
-    let mut reset = fit.clicked();
+    let tip = t!("Ajuster (Ctrl+0)", "Fit (Ctrl+0)");
+    let fit = if narrow {
+        icons::small_button(ui, &icons::FIT, tip, true)
+    } else {
+        ui.add(egui::Button::new(RichText::new(t!("Ajuster", "Fit")).color(theme::TEXT_MUTED())).frame_when_inactive(false)).on_hover_text(tip)
+    };
+    (steps, fit.clicked())
+}
+
+fn shown_zoom(ui: &egui::Ui) -> f32 {
+    ui.data(|d| d.get_temp(zoom_key())).unwrap_or(1.0)
+}
+
+/// Ajoute les touches aux boutons, qui peuvent être repliés, puis change le zoom.
+fn zoom_keys(ui: &egui::Ui, reader: &mut Reader, mut steps: i32, mut reset: bool) {
+    let shown = shown_zoom(ui);
     // Le zoom de toute l'interface d'egui utilise les mêmes touches : elles sont prises ici.
     ui.input_mut(|i| {
         let mut hit = |key| i.consume_key(Modifiers::COMMAND, key);
@@ -208,8 +281,8 @@ fn zoom_buttons(ui: &mut egui::Ui, reader: &mut Reader, narrow: bool) {
         reader.zoom = None;
         reader.pan = Vec2::ZERO;
     } else if steps != 0 {
-        // Sous 50 % : l'image entière ; le texte s'arrête là.
-        let least = matches!(reader.content, Some(Ok(Content::Text(_)))).then_some(ZOOM.0);
+        // Sous 50 % : l'image entière ; texte et livre s'arrêtent là.
+        let least = (!matches!(reader.content, Some(Ok(Content::Image(_))))).then_some(ZOOM.0);
         reader.zoom = step(shown, steps > 0).or(least);
         reader.pan = pan_at(reader.pan, Vec2::ZERO, reader.zoom.unwrap_or(shown) / shown);
     }
@@ -268,16 +341,31 @@ fn results(ui: &egui::Ui, reader: &mut Reader, docs: Option<&super::documents::D
 }
 
 fn stage(ui: &mut egui::Ui, reader: &mut Reader, area: Rect, action: &mut Option<Action>) {
+    let file = &reader.file;
     match &mut reader.content {
         None => message(ui, area, |ui| {
-            ui.spinner();
-            ui.label(t!("Ouverture du document…", "Opening the document…"));
+            if !pdf::reduced_motion() {
+                ui.spinner();
+            }
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            ui.label(t!(format!("Ouverture de {name}…"), format!("Opening {name}…")));
+            if ui.button(t!("Annuler", "Cancel")).clicked() {
+                *action = Some(Action::Back { keyboard: false });
+            }
         }),
         Some(Err(cause)) => message(ui, area, |ui| {
-            ui.label(RichText::new(t!("Impossible d'ouvrir ce document", "This document cannot be opened")).font(theme::title_font(16.0)).color(theme::DANGER()));
+            let title = if documents::kind(file) == Some(Kind::Pdf) {
+                t!("Impossible d'ouvrir ce PDF", "This PDF cannot be opened")
+            } else {
+                t!("Impossible d'ouvrir ce document", "This document cannot be opened")
+            };
+            ui.label(RichText::new(title).font(theme::title_font(16.0)).color(theme::DANGER()));
             ui.label(RichText::new(&*cause).color(theme::TEXT_MUTED()));
             if widgets::primary(ui, t!("Ouvrir ailleurs", "Open elsewhere"), true).clicked() {
                 *action = Some(Action::OpenElsewhere);
+            }
+            if ui.button(t!("Copier le détail technique", "Copy technical details")).clicked() {
+                ui.ctx().copy_text(format!("{} : {cause}", file.display()));
             }
         }),
         Some(Ok(Content::Text(view))) if view.is_empty() => message(ui, area, |ui| {
@@ -285,20 +373,30 @@ fn stage(ui: &mut egui::Ui, reader: &mut Reader, area: Rect, action: &mut Option
             ui.label(RichText::new(t!("Le fichier ne contient rien à afficher.", "The file has nothing to show.")).color(theme::TEXT_MUTED()));
         }),
         Some(Ok(Content::Text(view))) => {
-            let pinch = if ui.rect_contains_pointer(area) { ui.input(|i| i.zoom_delta()) } else { 1.0 };
-            let zoom = (reader.zoom.unwrap_or(1.0) * pinch).clamp(ZOOM.0, ZOOM.1);
-            if pinch != 1.0 {
-                reader.zoom = Some(zoom);
-            }
-            show_zoom(ui, zoom);
+            let zoom = pinched(ui, area, &mut reader.zoom);
             match view.show(ui, area, zoom) {
                 Some(Link::Web(url)) => ui.ctx().open_url(egui::OpenUrl::new_tab(url)),
                 Some(Link::File(file)) => *action = Some(Action::Go(file)),
                 None => {}
             }
         }
+        Some(Ok(Content::Pdf(view))) => {
+            let zoom = pinched(ui, area, &mut reader.zoom);
+            view.show(ui, area, zoom);
+        }
         Some(Ok(Content::Image(_))) => image(ui, reader, area),
     }
+}
+
+/// Zoom du texte ou du livre, après Ctrl+molette ou un pincement.
+fn pinched(ui: &egui::Ui, area: Rect, zoom: &mut Option<f32>) -> f32 {
+    let pinch = if ui.rect_contains_pointer(area) { ui.input(|i| i.zoom_delta()) } else { 1.0 };
+    let new = (zoom.unwrap_or(1.0) * pinch).clamp(ZOOM.0, ZOOM.1);
+    if pinch != 1.0 {
+        *zoom = Some(new);
+    }
+    show_zoom(ui, new);
+    new
 }
 
 /// Zoom affiché par la ligne d'outils, à l'image suivante.

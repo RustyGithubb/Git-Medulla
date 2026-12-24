@@ -2,7 +2,7 @@
 
 Essai du 24 décembre 2026, sous Linux, en compilation optimisée. Code jetable dans `essais/pdf/`.
 
-**Proposition : `hayro` 0.10.0.** À valider par Dorian.
+**Choix : `hayro` 0.10.0**, validé par Dorian.
 
 ## Comparaison
 
@@ -38,10 +38,10 @@ Le rendu et la vitesse sont équivalents. `hayro` évite de livrer et de mettre 
 
 - Un PDF à 0 page affiche une erreur, pas un document vide.
 - Rendu hors du fil d'interface. Un plantage du moteur sur un fichier devient une erreur pour ce fichier.
-- Relever la licence des polices de remplacement embarquées par `hayro` avant de distribuer l'app.
+- Joindre à l'app distribuée les licences BSD de `docs/licences/` : polices de remplacement (Foxit, PDFium) et tables de caractères (Adobe) embarquées par `hayro`. Ses profils de couleurs sont en CC0.
 - Taille de page et d'image plafonnées avant le rendu.
 - Version figée : le projet est jeune et change souvent (99 tickets ouverts le jour de l'essai).
 
 ## Non vérifié
 
-PDF protégés par mot de passe, formulaires, PDF scannés, gros fichiers, exports de Word, Figma ou Canva, exécution sous Windows. Si un vrai document de Dorian s'affiche mal, `pdfium-render` reste la solution de repli.
+Formulaires, PDF scannés, gros fichiers, exports de Word, Figma ou Canva, exécution sous Windows. Si un vrai document de Dorian s'affiche mal, `pdfium-render` reste la solution de repli.

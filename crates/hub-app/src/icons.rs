@@ -57,6 +57,8 @@ pub const FIT: Icon = Lines(&[
     &[(5.5, 14.0), (2.0, 14.0), (2.0, 10.5)],
 ]);
 pub const ELSEWHERE: Icon = Lines(&[&[(7.0, 3.0), (2.5, 3.0), (2.5, 13.5), (13.0, 13.5), (13.0, 9.0)], &[(9.5, 2.0), (14.0, 2.0), (14.0, 6.5)], &[(14.0, 2.0), (7.5, 8.5)]]);
+pub const MINUS: Icon = Lines(&[&[(3.5, 8.0), (12.5, 8.0)]]);
+pub const PLUS: Icon = Lines(&[&[(3.5, 8.0), (12.5, 8.0)], &[(8.0, 3.5), (8.0, 12.5)]]);
 pub const SEARCH: Icon = Lens;
 pub const PLAY: Icon = Lines(&[&[(5.0, 3.0), (13.0, 8.0), (5.0, 13.0), (5.0, 3.0)]]);
 
@@ -118,7 +120,7 @@ fn icon_button(ui: &egui::Ui, resp: Response, icon: &Icon, label: &str, fill: Co
     } else if resp.hovered() {
         (theme::blend(theme::SURFACE_HI(), theme::TEXT(), 0.06), theme::TEXT())
     } else {
-        (fill, theme::TEXT())
+        (fill, if fill == Color32::TRANSPARENT { theme::TEXT_MUTED() } else { theme::TEXT() })
     };
     ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
     paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(16.0, 16.0)), icon, ink);
