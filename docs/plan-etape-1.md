@@ -90,10 +90,11 @@ Ordre : T1 à T6 donnent une première version utilisable (lister et ouvrir ses 
 ### T5. Fenêtre de l'app et apparence
 
 - **Objectif :** une app qui se lance, à la direction artistique validée, avec les règles 12 (cadre système) et 13 (matière).
-- **Fichiers :** `crates/hub-app/{Cargo.toml, src/main.rs, src/app.rs, src/theme.rs, src/titlebar.rs, src/matiere.rs, src/widgets.rs, src/liquid.rs, src/prefs.rs, src/i18n.rs, src/scope.rs, src/sidebar.rs, src/settings.rs}`, adaptés de `/home/dnoirel/Documents/Git Projet/WorkTable/src`.
+- **Fichiers :** `crates/hub-app/{Cargo.toml, src/main.rs, src/app.rs, src/theme.rs, src/titlebar.rs, src/matiere.rs, src/widgets.rs, src/overlay.rs, src/prefs.rs, src/i18n.rs, src/sidebar.rs, src/settings.rs}`, adaptés de `/home/dnoirel/Documents/Git Projet/WorkTable/src`.
 - **Test automatique :** les préférences font l'aller-retour, « Fusionner avec le système » est désactivé par défaut, et la matière par défaut est opaque.
 - **Vérification Dorian :** lancer sous KDE. Basculer le cadre et les quatre matières, redémarrer, vérifier la conservation. Vérifier 1024 × 640, 150 % et le clavier avec focus visible.
-- **Dépendances :** T1, maquettes et tokens validés.
+- **Prévu, pas codé :** transition de 300 ms entre deux pages, ease-in-out, avec flou. Toute page change par `App::go`, seul endroit où la brancher. Elle arrive avec la deuxième page (T9).
+- **Dépendances :** T1, maquettes et tokens validés. Le contenu des pages attend la validation de leur DA.
 
 ### T6. Premier lancement, bibliothèque et ouverture (première version utile)
 
@@ -133,10 +134,11 @@ Ordre : T1 à T6 donnent une première version utilisable (lister et ouvrir ses 
 
 ### T9. Page d'un projet
 
-- **Objectif :** les onglets Aperçu, Documents et Réglages, avec Changements et Tâches masqués.
+- **Objectif :** une page unique sans onglets, selon `design/maquettes/projet.html` (DA à valider). Les post-its de l'équipe sont reportés à l'étape 2.
+- **Transition :** brancher ici le passage entre pages (300 ms, ease-in-out, flou).
 - **Fichiers :** `crates/hub-app/src/project/{mod.rs, overview.rs, settings.rs}`, `library.rs`.
 - **Contenu :** état du projet, bouton d'ouverture, dossier, épinglage, masquage et moteur, selon la maquette. Rien n'est écrit dans `.hub/`.
-- **Test automatique :** la liste des onglets visibles vaut exactement `[Aperçu, Documents, Réglages]`. Le moteur choisi pour un projet est relu après redémarrage.
+- **Test automatique :** le moteur choisi pour un projet est relu après redémarrage. Couvrir ici les projets sans `EngineAssociation`, que T3 signale sans proposer de choix.
 - **Vérification Dorian :** aller de la bibliothèque à la page et revenir, à la souris et au clavier.
 - **Dépendances :** T7, T8.
 
@@ -170,10 +172,10 @@ Ordre : T1 à T6 donnent une première version utilisable (lister et ouvrir ses 
 
 ## Hypothèses non vérifiées
 
-**Windows (de mémoire, à contrôler sur la machine de Dorian)**
-- Moteurs du launcher sous `HKLM\SOFTWARE\EpicGames\Unreal Engine\<version>`, valeur `InstalledDirectory`.
-- Moteurs compilés sous `HKCU\SOFTWARE\Epic Games\Unreal Engine\Builds`, sous forme identifiant puis chemin.
+**Windows (emplacements lus dans le code source d'Unreal 5.7.4, pas essayés sur une machine)**
+
 - `%ProgramData%\Epic\UnrealEngineLauncher\LauncherInstalled.dat` : JSON avec `InstallationList`, `AppName` (`UE_5.x`) et `InstallLocation`.
+- Moteurs compilés sous `HKCU\SOFTWARE\Epic Games\Unreal Engine\Builds`, sous forme identifiant puis chemin.
 - Chemins longs et `git` avec des chemins longs.
 
 **Linux**

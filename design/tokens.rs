@@ -38,6 +38,22 @@ pub const CONTROL_BORDER: u32 = 0x787878;
 /// NOUVEAU : texte d'un contrôle désactivé (accompagné d'une bulle qui dit pourquoi).
 pub const TEXT_DISABLED: u32 = 0x666666;
 
+/// NOUVEAU : voies du graphe d'historique (voie 1, 2, 3). Toujours doublées par la position,
+/// le trait et les étiquettes. Au moins 5,12:1 sur tous les fonds.
+pub const GRAPH_LANES: [u32; 3] = [0xB0B0B0, 0x8FA9C4, 0x9DB58C];
+
+/// NOUVEAU : teintes des post-its de la page projet (nom affiché, fond). Exception voulue à
+/// « seules les vignettes sont colorées ». Texte `TEXT`, auteur et date `POSTIT_META`.
+pub const POSTITS: [(&str, u32); 6] = [
+    ("Sable", 0x4A4022),
+    ("Sauge", 0x2F4631),
+    ("Ardoise", 0x2C4258),
+    ("Prune", 0x4A3152),
+    ("Brique", 0x5A322B),
+    ("Graphite", 0x3A3A3A),
+];
+pub const POSTIT_META: u32 = 0xD4D4D4;
+
 // Dérivées, calculées comme dans WorkTable (`blend(SURFACE_HI, TEXT, t)`).
 pub const HOVER_BLEND: f32 = 0.06; // REPRIS theme.rs:405
 pub const HOVER_BORDER_BLEND: f32 = 0.15; // REPRIS theme.rs:407 (BORDER vers TEXT)
@@ -95,15 +111,64 @@ pub const TITLEBAR_H: f32 = 32.0; // REPRIS titlebar.rs:92
 pub const OVERLAY_W: f32 = 640.0; // REPRIS search.rs:536
 pub const OVERLAY_EDGE: f32 = 0.16; // REPRIS search.rs:537
 pub const FADE_S: f32 = 0.14; // REPRIS search.rs:267
+pub const PAGE_TRANSITION_S: f32 = 0.30; // NOUVEAU : ease-in-out avec flou, changement de page uniquement ; les panneaux superposés restent à FADE_S
 
 // NOUVEAU, propres au Hub.
-pub const PROJECT_CARD_MIN_W: f32 = 240.0;
-pub const PROJECT_CARD_GAP: f32 = 12.0;
+// Bibliothèque en étagères.
+pub const SHELF_GAP: f32 = 6.0; // entre deux étagères
+pub const SHELF_HEADER_H: f32 = 28.0;
+pub const SHELF_ITEM_GAP: f32 = 10.0;
+pub const SHELF_MARK_H: f32 = 16.0; // repère de date
+pub const WIDE_CARD_W: f32 = 248.0; // « Dernières versions »
+pub const WIDE_CARD_W_NARROW: f32 = 200.0;
+pub const WIDE_THUMB_H: f32 = 128.0;
+pub const WIDE_THUMB_H_NARROW: f32 = 100.0;
+pub const JACKET_W: f32 = 176.0;
+pub const JACKET_H: f32 = 256.0; // 2:3
+pub const HERO_W: f32 = 420.0;
+pub const HERO_W_NARROW: f32 = 320.0;
+pub const HERO_PLAY: f32 = 44.0; // en haut à gauche du grand format, à 8 du bord
+pub const JACKET_H_NARROW: f32 = 208.0;
+pub const JACKET_W_NARROW: f32 = 144.0;
+pub const LIB_TITLE_SIZE: f32 = 24.0; // « Projets », en-tête sur une ligne (18.0 en étroit)
+pub const LIB_HEADER_H: f32 = 48.0;
+pub const PROJECT_SIDE_W: f32 = 340.0; // colonne d'image de la page projet
+pub const STATE_ICON: f32 = 14.0;
+pub const META_ICON: f32 = 12.0;
+pub const CHIP_H: f32 = 28.0; // filtres
+pub const SHELF_ARROW_STEP: f32 = 420.0;
+/// Format conseillé des vignettes ; elles sont recadrées au centre (« cover »).
 pub const THUMB_RATIO: f32 = 16.0 / 9.0;
-pub const BADGE_H: f32 = 22.0;
+
+// Historique d'un projet.
+pub const VERSION_ROW_H: f32 = 32.0; // = ROW_H
+pub const GRAPH_W: f32 = 64.0;
+pub const GRAPH_LANE_X: [f32; 3] = [14.0, 32.0, 50.0];
+pub const GRAPH_STROKE_W: f32 = 2.0;
+pub const GRAPH_DOT_R: f32 = 4.5;
+pub const GRAPH_SELECT_R: f32 = 8.0;
+/// (trait, vide) par voie ; (0, 0) = plein. Les changements en cours : (3, 3).
+pub const GRAPH_DASH: [(f32, f32); 3] = [(0.0, 0.0), (6.0, 3.0), (2.0, 3.0)];
+pub const DETAIL_W: f32 = 260.0;
+pub const COPY_TAG_H: f32 = 20.0;
+pub const COMPACT_ROW_H: f32 = 28.0; // panneau « Dernières versions » de la page projet
+pub const COMPACT_ROWS: usize = 5; // changements en cours compris
+
+// Post-its.
+pub const NOTE_MAX: usize = 5;
+pub const NOTE_MAX_CHARS: usize = 140;
+pub const NOTE_H: f32 = 80.0; // 68.0 en fenêtre étroite
+pub const NOTE_H_NARROW: f32 = 68.0;
+pub const NOTE_GAP: f32 = 8.0;
+pub const NOTE_ADD_W: f32 = 40.0; // « + » ou « 5/5 »
+pub const NOTE_EMPTY_H: f32 = 28.0; // bandeau sans note
+pub const NOTE_RADIUS: u8 = 6;
+pub const SWATCH: f32 = 28.0;
+
+pub const BADGE_H: f32 = 22.0; // page d'un projet
 pub const FOCUS_W: f32 = 2.0;
 pub const FOCUS_GAP: f32 = 2.0;
-/// Sous cette largeur logique, la colonne de gauche devient une rangée de filtres.
+/// Sous cette largeur logique, la page projet s'empile et les cartes rétrécissent.
 pub const NARROW_W: f32 = 900.0;
 
 // --- Rayons ---------------------------------------------------------------------------------
@@ -142,6 +207,20 @@ pub const RADIUS_WINDOW_MAC: u8 = 10; // REPRIS titlebar.rs:43
 // CONTROL_BORDER Hub #787878       4.37 ok     4.10 ok     3.73 ok     3.21 ok     2.82 NO
 // FOCUS = TEXT #EDEDED            16.49 ok    15.46 ok    14.08 ok    12.09 ok    10.63 ok
 // TEXT_DISABLED #666666            3.36 ok     3.15 ok     2.87 NO     2.47 NO     2.17 NO
+//
+// Voies du graphe (seuil 3.0:1)
+// couleur                               BG     SURFACE  SURFACE_HI      survol       appui
+// GRAPH 1 #B0B0B0                  8.90 ok     8.34 ok     7.60 ok     6.53 ok     5.74 ok
+// GRAPH 2 #8FA9C4                  7.94 ok     7.45 ok     6.78 ok     5.83 ok     5.12 ok
+// GRAPH 3 #9DB58C                  8.66 ok     8.12 ok     7.40 ok     6.35 ok     5.59 ok
+//
+// Post-its (seuil 4.5:1 ; liseré des pastilles 3:1 sur SURFACE)
+// Sable      #4A4022  texte  8.76  auteur et date  6.92
+// Sauge      #2F4631  texte  8.79  auteur et date  6.94
+// Ardoise    #2C4258  texte  8.85  auteur et date  6.99
+// Prune      #4A3152  texte  9.68  auteur et date  7.65
+// Brique     #5A322B  texte  9.31  auteur et date  7.36
+// Graphite   #3A3A3A  texte  9.72  auteur et date  7.67
 //
 // Cas particuliers
 // BG sur TEXT (bouton principal, pastille)       16.49

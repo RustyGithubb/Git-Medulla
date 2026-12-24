@@ -4,8 +4,8 @@
 Un atelier calme : l'interface est grise, les projets apportent la couleur. En un coup d'œil on sait quels projets on a, lesquels ont des changements repérés (savoir lesquels sont à jour attend l'étape 2), et comment les ouvrir.
 
 ## Principes
-1. **Les vignettes sont les seules choses très colorées.** Le reste est monochrome ; le laiton (`accent`) et le rouge (`DANGER`) restent en liserés et petits textes.
-2. **Un état = une icône + une phrase ou un mot.** Jamais la couleur seule.
+1. **Les vignettes sont les seules choses très colorées.** Le reste est monochrome ; le laiton (`accent`) et le rouge (`DANGER`) restent en liserés et petits textes. **Exception voulue par Dorian** : les post-its d'équipe, en six teintes sourdes, décoratives (aucun sens porté par la couleur).
+2. **Un état = une forme, jamais la couleur seule.** L'icône seule est permise si chaque état a une forme distincte, avec bulle et nom accessible, et si les mots restent atteignables (fiche, page du projet). Les erreurs et ce qui demande une action (« Moteur introuvable ») gardent leur mot, comme les messages et les confirmations.
 3. **Mots du quotidien** : Récupérer, Envoyer, Réserver / Libérer, Version. Jamais les noms des commandes Git dans l'interface.
 4. **Lire avant d'agir** : à l'étape 1, rien n'est écrit dans les projets. Les boutons et onglets des étapes futures sont masqués, pas grisés.
 5. **Clavier d'abord possible** : tout est atteignable, le focus est toujours visible.
@@ -30,6 +30,7 @@ Un atelier calme : l'interface est grise, les projets apportent la couleur. En u
 | Focus clavier | pas d'anneau commun | anneau 2 px `TEXT`, écart 2 px | exigence du cahier des charges |
 | Fond des panneaux | couleur fixe `#1C1C1C` (`search.rs:376`) | `SURFACE` du thème | règle 11 |
 | Voile du fond flouté | coins carrés (`search.rs:366`) | `titlebar::window_corner` | règle 12 |
+| Changement de page | aucune transition | 300 ms ease-in-out avec flou | demande de Dorian ; les panneaux superposés restent à 0,14 s |
 | Bouton destructif | texte terracotta | liseré et texte `DANGER`, icône, séparé | distinction nette |
 
 ## Ce qui n'est pas repris
@@ -37,15 +38,19 @@ Logo et raton laveur, galerie d'onglets, détachement d'onglets, heure en haut �
 
 ## Identité propre
 - Laiton discret pour « il y a du nouveau » et la tuile choisie.
-- La **carte de projet** est l'élément signature : grande vignette 16:9, nom, une ligne de faits, badges en toutes lettres.
+- La bibliothèque est une suite d'**étagères** : dernières versions en cartes larges, projets récents (un grand, puis des jaquettes), tous les projets. La jaquette montre toujours le nom et l'état en icônes ; les images dominent.
+- La page d'un projet tient **sans onglet** : post-its, état, image et faits, dernières versions (graphe compact, agrandissable en superposition), documents.
 - Une icône dessinée pour le Hub (voir `noms-et-icones.md`), sans logo Unreal, Epic ou GitHub. Les maquettes utilisent une icône « maison » provisoire.
 
 ## Tailles d'écran
-- Référence : 1024 × 640 (colonne gauche 260 px, deux colonnes de cartes).
-- Windows à 150 % : une fenêtre de 1024 × 640 pixels physiques ne fait que 683 × 427 points. Sous 900 points de large, la colonne gauche devient une rangée de filtres, la page projet s'empile et défile, le panneau Réglages garde 5 % de marge au lieu de 16 % (**écart à la règle 9, à valider**).
+- Référence : 1024 × 640 (panneau des dernières versions et grand format + jaquettes des récents visibles sans défiler, calculé).
+- **Écart à la mise en page WorkTable, à valider** : ni la bibliothèque ni les versions en grand n'ont de colonne gauche `SIDE_W` ; la bibliothèque a des filtres en pastilles et un menu « Dossiers » dans l'en-tête, et un seul panneau, celui des dernières versions. La colonne d'image de la page projet passe de 260 à 340. Cette page n'a pas d'en-tête à onglets.
+- Windows à 150 % : une fenêtre de 1024 × 640 pixels physiques ne fait que 683 × 427 points. Sous 900 points de large, les cartes rétrécissent, la recherche se replie, la page projet s'empile et défile sous l'en-tête, le panneau Réglages garde 5 % de marge sur les côtés et 6 % en haut et en bas au lieu de 16 % (**écart à la règle 9, à valider**).
 - Fenêtre minimale proposée : 683 × 427 points.
 
 ## Étape 1 : points de vigilance pour le code
+- Les « Dernières versions » (bibliothèque et page projet) demandent de lire le journal Git (lecture seule, mêmes précautions que l'état) et « Projets récents » demande de mémoriser la dernière ouverture dans la configuration de la machine : **ni l'un ni l'autre n'est dans `docs/plan-etape-1.md`**.
+- **Les post-its écrivent dans le projet**, alors que l'étape 1 n'écrit rien (principe 4, plan : « Rien n'est écrit dans `.hub/` ») et ne sait pas Envoyer : à trancher avant le code.
 - Lire l'état Git sans écrire : `git --no-optional-locks status`. Pas de `fetch` (il écrit dans `.git`) : « Nouveautés déjà repérées » reflète la dernière récupération faite hors du Hub, la date est affichée et « Serveur non vérifié » l'accompagne.
 - Ouvrir un projet dans Unreal peut écrire dans le projet : c'est l'éditeur, pas le Hub.
 - Scan, tailles, rendu PDF et décodage d'image dans des fils à part, avec progression et annulation.

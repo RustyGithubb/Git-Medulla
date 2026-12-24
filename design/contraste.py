@@ -34,6 +34,12 @@ table("Texte : Hub", [("TEXT", TEXT), ("TEXT_MUTED", 0xB0B0B0), ("TEXT_FAINT", 0
 table("Éléments non textuels", [("BORDER WorkTable", BORDER), ("CONTROL_BORDER Hub", 0x787878),
       ("FOCUS = TEXT", TEXT), ("TEXT_DISABLED", 0x666666)], 3.0)
 
+table("Voies du graphe", [("GRAPH 1", 0xB0B0B0), ("GRAPH 2", 0x8FA9C4), ("GRAPH 3", 0x9DB58C)], 3.0)
+
+print("\nPost-its (seuil 4.5:1 ; liseré des pastilles 3:1 sur SURFACE)")
+for nom, c in [("Sable", 0x4A4022), ("Sauge", 0x2F4631), ("Ardoise", 0x2C4258), ("Prune", 0x4A3152), ("Brique", 0x5A322B), ("Graphite", 0x3A3A3A)]:
+    print(f"{nom:10} #{c:06X}  texte {ratio(TEXT, c):5.2f}  auteur et date {ratio(0xD4D4D4, c):5.2f}")
+
 print("\nCas particuliers")
 for nom, a, b in [
     ("BG sur TEXT (bouton principal, pastille)", BG, TEXT),
