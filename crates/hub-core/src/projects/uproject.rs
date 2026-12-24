@@ -32,7 +32,7 @@ fn engine_association(file: &Path) -> Result<Option<String>> {
 }
 
 /// UTF-8, avec ou sans marque de début, ou UTF-16 avec marque.
-fn decode(bytes: &[u8]) -> std::result::Result<String, String> {
+pub(super) fn decode(bytes: &[u8]) -> std::result::Result<String, String> {
     let utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
         let (pairs, odd) = rest.as_chunks::<2>();
         if !odd.is_empty() {

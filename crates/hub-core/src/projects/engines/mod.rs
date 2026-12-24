@@ -1,0 +1,246 @@
+//! Moteurs Unreal de la machine : détection, choix à la main, et moteur de chaque projet.
+//!
+//! La détection lit les mêmes emplacements que l'éditeur (`DesktopPlatformLinux.cpp` et
+//! `DesktopPlatformWindows.cpp` d'Unreal 5.7.4), sans rien y écrire.
+
+#[cfg(any(target_os = "linux", test))]
+mod linux;
+#[cfg(any(windows, test))]
+mod windows;
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use super::uproject::decode;
+use crate::config::Config;
+use crate::{Error, Result};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct Version {
+    #[serde(rename = "MajorVersion")]
+    pub major: u32,
+    #[serde(rename = "MinorVersion")]
+    pub minor: u32,
+    #[serde(rename = "PatchVersion")]
+    pub patch: u32,
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+    }
+}
+
+/// Un moteur présent sur le disque.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Engine {
+    /// Dossier qui contient `Engine`.
+    pub dir: PathBuf,
+    pub version: Version,
+}
+
+/// Identifiant (« UE_5.7 », ou identifiant d'un moteur compilé soi-même) et dossier.
+type Entry = (String, PathBuf);
+
+/// Moteurs déclarés sur la machine. Leur dossier peut avoir disparu depuis.
+#[derive(Debug, Default)]
+pub struct Detected {
+    entries: Vec<Entry>,
+    /// Listes de moteurs qui n'ont pas pu être lues.
+    pub warnings: Vec<Error>,
+}
+
+impl Detected {
+    /// Ajoute les moteurs d'un fichier du système. Fichier absent : rien à ajouter.
+    #[cfg(any(target_os = "linux", windows, test))]
+    fn add_file(&mut self, file: &Path, parse: fn(&str) -> std::result::Result<Vec<Entry>, String>) {
+        let read = match std::fs::read(file) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) => Err(e.to_string()),
+            Ok(bytes) => decode(&bytes).and_then(|text| parse(&text)),
+        };
+        match read {
+            Ok(entries) => self.entries.extend(entries),
+            Err(e) => {
+                self.warnings.push(Error::new("La liste des moteurs Unreal est illisible. Choisis le dossier du moteur dans les réglages.", format!("{} : {e}", file.display())))
+            }
+        }
+    }
+}
+
+/// Lit les moteurs déclarés sur la machine.
+pub fn detect() -> Detected {
+    #[cfg(target_os = "linux")]
+    return linux::detect();
+    #[cfg(windows)]
+    return windows::detect();
+    #[cfg(not(any(target_os = "linux", windows)))]
+    return Detected::default();
+}
+
+/// Trouve le moteur d'un projet : d'abord celui choisi à la main, puis ceux de la machine.
+pub fn resolve(association: Option<&str>, manual: &BTreeMap<String, PathBuf>, detected: &Detected) -> Result<Engine> {
+    let id = normalize(association.unwrap_or_default());
+    if id.is_empty() {
+        return Err(Error::new("Ce projet n'indique pas sa version d'Unreal. Ouvre-le une fois depuis le moteur voulu.", "EngineAssociation absente ou vide"));
+    }
+    let declared = detected.entries.iter().filter(|(i, _)| normalize(i) == id).map(|(_, dir)| dir);
+    let mut tried = Vec::new();
+    for dir in manual.get(&id).into_iter().chain(declared) {
+        match check(&id, dir) {
+            Ok(engine) => return Ok(engine),
+            Err(e) => tried.push(e.detail),
+        }
+    }
+    let message = match wanted_version(&id) {
+        Some((major, minor)) => format!("Unreal {major}.{minor} est introuvable. Installe-le, ou choisis son dossier dans les réglages."),
+        None => "Le moteur compilé de ce projet est introuvable. Choisis son dossier dans les réglages.".into(),
+    };
+    if tried.is_empty() {
+        tried.push("aucun moteur déclaré pour ce projet".into());
+    }
+    Err(Error::new(message, format!("EngineAssociation « {} » : {}", association.unwrap_or_default(), tried.join(" ; "))))
+}
+
+/// Associe un dossier choisi à la main aux projets qui ont cette `EngineAssociation`.
+/// Dossier refusé : les réglages ne changent pas.
+pub fn choose(config: &mut Config, association: &str, dir: &Path) -> Result<Engine> {
+    let id = normalize(association);
+    let engine = check(&id, dir)?;
+    config.engines.insert(id, dir.to_path_buf());
+    Ok(engine)
+}
+
+/// « UE_5.7 » et « 5.7 » désignent le même moteur ; un identifiant s'écrit avec ou sans accolades.
+fn normalize(association: &str) -> String {
+    let id = association.trim();
+    id.strip_prefix("UE_").unwrap_or(id).trim_matches(['{', '}']).to_lowercase()
+}
+
+/// « 5.7 » → (5, 7). `None` pour un moteur compilé soi-même.
+fn wanted_version(id: &str) -> Option<(u32, u32)> {
+    let (major, minor) = id.split_once('.')?;
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+/// Vérifie qu'un dossier contient bien le moteur demandé.
+fn check(id: &str, dir: &Path) -> Result<Engine> {
+    let file = dir.join("Engine/Build/Build.version");
+    let version: Version = std::fs::read(&file)
+        .map_err(|e| e.to_string())
+        .and_then(|b| decode(&b))
+        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+        .map_err(|e| Error::new("Ce dossier ne contient pas de moteur Unreal. Choisis le dossier qui contient « Engine ».", format!("{} : {e}", file.display())))?;
+    if !dir.join("Engine/Binaries").is_dir() {
+        return Err(Error::new("Ce moteur Unreal est incomplet. Réinstalle-le, ou choisis un autre dossier.", format!("{} : dossier Engine/Binaries absent", dir.display())));
+    }
+    match wanted_version(id) {
+        // Un autre moteur convertirait le projet, sans retour possible.
+        Some((major, minor)) if (major, minor) != (version.major, version.minor) => {
+            Err(Error::new(format!("Ce dossier contient Unreal {version}, mais il faut Unreal {major}.{minor}."), format!("{} : version {version}", dir.display())))
+        }
+        _ => Ok(Engine { dir: dir.to_path_buf(), version }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixtures() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/moteurs")
+    }
+
+    fn engine_574() -> PathBuf {
+        fixtures().join("Unreal Engine 5.7.4")
+    }
+
+    fn detected(entries: &[(&str, PathBuf)]) -> Detected {
+        Detected { entries: entries.iter().map(|(i, d)| (i.to_string(), d.clone())).collect(), warnings: Vec::new() }
+    }
+
+    #[test]
+    fn cle_ue_et_numero_designent_le_meme_moteur() {
+        let e = resolve(Some("5.7"), &BTreeMap::new(), &detected(&[("UE_5.7", engine_574())])).unwrap();
+        assert_eq!(e.dir, engine_574());
+        assert_eq!(e.version.to_string(), "5.7.4");
+    }
+
+    #[test]
+    fn identifiant_compile_avec_ou_sans_accolades() {
+        let d = detected(&[("0a1b2c3d-0000-4000-8000-000000000001", engine_574())]);
+        assert!(resolve(Some("{0A1B2C3D-0000-4000-8000-000000000001}"), &BTreeMap::new(), &d).is_ok());
+        assert!(resolve(Some("{0A1B2C3D-0000-4000-8000-000000000002}"), &BTreeMap::new(), &d).is_err());
+    }
+
+    #[test]
+    fn dossier_disparu_puis_choix_manuel() {
+        let gone = fixtures().join("dossier déplacé");
+        let d = detected(&[("UE_5.7", gone.clone())]);
+        let mut config = Config::default();
+
+        let err = resolve(Some("5.7"), &config.engines, &d).unwrap_err();
+        assert!(err.message.contains("Unreal 5.7 est introuvable"));
+        assert!(err.detail.contains(&gone.display().to_string()));
+
+        choose(&mut config, "5.7", &engine_574()).unwrap();
+        assert_eq!(resolve(Some("5.7"), &config.engines, &d).unwrap().dir, engine_574());
+    }
+
+    #[test]
+    fn choix_manuel_prioritaire_et_repli_s_il_disparait() {
+        let other = tempfile::tempdir().unwrap();
+        let build = other.path().join("Engine/Build");
+        std::fs::create_dir_all(&build).unwrap();
+        std::fs::create_dir(other.path().join("Engine/Binaries")).unwrap();
+        std::fs::write(build.join("Build.version"), r#"{ "MajorVersion": 5, "MinorVersion": 7, "PatchVersion": 1 }"#).unwrap();
+        let d = detected(&[("UE_5.7", engine_574())]);
+        let mut config = Config::default();
+        choose(&mut config, "5.7", other.path()).unwrap();
+
+        assert_eq!(resolve(Some("5.7"), &config.engines, &d).unwrap().dir, other.path());
+        std::fs::remove_dir_all(other.path()).unwrap();
+        assert_eq!(resolve(Some("5.7"), &config.engines, &d).unwrap().dir, engine_574());
+    }
+
+    #[test]
+    fn mauvais_dossier_refuse_sans_changer_les_reglages() {
+        let mut config = Config::default();
+        assert!(choose(&mut config, "5.7", &fixtures()).unwrap_err().message.contains("ne contient pas"));
+        assert!(choose(&mut config, "5.6", &engine_574()).unwrap_err().message.contains("5.7.4"));
+        assert_eq!(config, Config::default());
+    }
+
+    #[test]
+    fn projet_sans_association() {
+        assert!(resolve(None, &BTreeMap::new(), &detected(&[("", engine_574())])).unwrap_err().message.contains("n'indique pas"));
+    }
+
+    #[test]
+    fn moteur_incomplet_refuse() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Engine/Build")).unwrap();
+        std::fs::copy(engine_574().join("Engine/Build/Build.version"), dir.path().join("Engine/Build/Build.version")).unwrap();
+        let mut config = Config::default();
+        assert!(choose(&mut config, "5.7", dir.path()).unwrap_err().message.contains("incomplet"));
+        // Un reste de moteur désinstallé ne cache pas le bon.
+        let d = detected(&[("UE_5.7", dir.path().to_path_buf()), ("UE_5.7", engine_574())]);
+        assert_eq!(resolve(Some("5.7"), &config.engines, &d).unwrap().dir, engine_574());
+    }
+
+    #[test]
+    fn liste_absente_ou_illisible() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = Detected::default();
+        d.add_file(&dir.path().join("absent"), windows::parse_launcher);
+        assert!(d.warnings.is_empty() && d.entries.is_empty());
+
+        let broken = dir.path().join("LauncherInstalled.dat");
+        std::fs::write(&broken, "{ \"InstallationList\": ").unwrap();
+        d.add_file(&broken, windows::parse_launcher);
+        assert_eq!(d.warnings.len(), 1);
+    }
+}

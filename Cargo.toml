@@ -1,9 +1,17 @@
 [workspace]
 resolver = "3"
-members = ["crates/hub-core"]
+members = ["crates/hub-core", "crates/hub-app"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
+
+[profile.release]
+strip = true
+lto = "thin"
+
+# Développement : dépendances optimisées (egui, image…), notre code reste rapide à recompiler.
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,1 @@
+Faux moteur pour les tests.
