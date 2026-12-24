@@ -25,7 +25,7 @@ pub enum Poll<T> {
 }
 
 impl<T: Send + 'static> Job<T> {
-    fn start(ctx: &egui::Context, work: impl FnOnce() -> T + Send + 'static) -> Self {
+    pub fn start(ctx: &egui::Context, work: impl FnOnce() -> T + Send + 'static) -> Self {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {

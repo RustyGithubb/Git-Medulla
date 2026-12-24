@@ -16,6 +16,11 @@ pub enum Page {
     Library,
     /// Chemin du `.uproject`.
     Project(PathBuf),
+    /// Lecteur : `.uproject` et document.
+    Document {
+        project: PathBuf,
+        file: PathBuf,
+    },
 }
 
 impl Page {
@@ -26,6 +31,7 @@ impl Page {
         match self {
             Page::Library => t!("Bibliothèque", "Library"),
             Page::Project(_) => t!("Projet", "Project"),
+            Page::Document { .. } => t!("Document", "Document"),
         }
     }
 }
@@ -68,9 +74,10 @@ impl App {
             return;
         }
         if let Page::Project(file) = &page {
-            self.library.load_cover(ctx, file);
+            self.library.enter(ctx, file);
         }
-        self.transition = Some(Transition::start(ctx, page));
+        let full = [&self.page, &page].iter().any(|p| matches!(p, Page::Document { .. }));
+        self.transition = Some(Transition::start(ctx, page, full));
     }
 
     fn write_prefs(&mut self) {
@@ -124,7 +131,8 @@ impl eframe::App for App {
         self.matiere.peindre(&ctx, ui.painter(), window, corner, &self.prefs.matiere);
 
         let (left, right) = if window.width() < theme::NARROW_W { (theme::CONTENT_LEFT_NARROW, 16) } else { (theme::CONTENT_LEFT_INSET, 32) };
-        let margin = Margin { left, right, top: 36, bottom: 32 };
+        let reading = matches!(self.page, Page::Document { .. });
+        let margin = if reading { Margin { left: 16, right: 16, top: 36, bottom: 16 } } else { Margin { left, right, top: 36, bottom: 32 } };
         let bg = egui::Frame::new().corner_radius(corner).stroke(titlebar::window_stroke(&ctx)).inner_margin(margin);
         egui::CentralPanel::no_frame().frame(bg).show(ui, |ui| {
             if let Some(t) = &self.transition {
@@ -133,6 +141,7 @@ impl eframe::App for App {
             let next = match &self.page {
                 Page::Library => self.library.page(ui),
                 Page::Project(file) => self.library.project_page(ui, file),
+                Page::Document { project, file } => self.library.document_page(ui, project, file),
             };
             // Page en train de partir : elle ne relance rien.
             if let Some(page) = next.filter(|_| self.transition.as_ref().is_none_or(Transition::arrived)) {
@@ -140,26 +149,33 @@ impl eframe::App for App {
             }
         });
         if let Some(t) = &self.transition {
-            let area = egui::Rect::from_min_max(window.min + egui::vec2(f32::from(left) - 8.0, titlebar::HEIGHT), window.max);
+            let area = egui::Rect::from_min_max(window.min + egui::vec2(if t.full { 1.0 } else { f32::from(left) - 8.0 }, titlebar::HEIGHT), window.max);
             t.paint(ui.painter(), window, area.shrink2(egui::vec2(0.0, 1.0)));
         }
 
-        if let Some(page) = sidebar::pages(&ctx, window, &self.page) {
-            self.go(&ctx, page);
-        }
-        if sidebar::gear(&ctx, window, self.settings.is_open()) {
-            self.settings.toggle(&ctx);
+        // Le lecteur laisse toute la place au document.
+        if !reading {
+            if let Some(page) = sidebar::pages(&ctx, window, &self.page) {
+                self.go(&ctx, page);
+            }
+            if sidebar::gear(&ctx, window, self.settings.is_open()) {
+                self.settings.toggle(&ctx);
+            }
         }
         self.settings.show(&ctx, &mut self.prefs, &self.matiere, &mut self.library, self.save_error.as_deref());
         titlebar::show(&ctx, window);
         // Après les réglages, qui se ferment aussi avec Échap.
-        if let Page::Project(file) = &self.page
+        if self.page != Page::Library
             && !popup
             && !self.settings.is_open()
             && self.transition.as_ref().is_none_or(Transition::arrived)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
-            let page = self.library.leave(file, true);
+            let page = match &self.page {
+                Page::Document { project, file } => self.library.leave_document(project, file, true),
+                Page::Project(file) => self.library.leave(file, true),
+                Page::Library => Page::Library,
+            };
             self.go(&ctx, page);
         }
 

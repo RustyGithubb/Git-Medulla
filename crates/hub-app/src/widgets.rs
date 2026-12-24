@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, RichText};
 
-use crate::theme;
+use crate::{icons, theme};
 
 /// En-tête de page : sur-titre discret, puis grand titre.
 pub fn page_header(ui: &mut egui::Ui, overline: &str, title: &str) {
@@ -44,6 +44,25 @@ pub fn primary(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response 
     let resp = ui.add_enabled(enabled, egui::Button::new(text).fill(theme::TEXT()).corner_radius(10).min_size(egui::vec2(0.0, 34.0)));
     theme::focus_ring(ui.painter(), &resp, resp.rect, 10);
     resp
+}
+
+/// Champ de recherche : Ctrl+F l'atteint, Échap le vide.
+pub fn search_field(ui: &mut egui::Ui, query: &mut String, width: f32, label: &str) -> egui::Response {
+    let edit = egui::TextEdit::singleline(query).hint_text("Ctrl+F").margin(egui::Margin { left: 28, right: 8, top: 6, bottom: 6 });
+    let mut resp = ui.add_sized([width, 30.0], edit);
+    let icon = egui::Rect::from_center_size(resp.rect.left_center() + egui::vec2(16.0, 0.0), egui::Vec2::splat(14.0));
+    icons::paint(ui.painter(), icon, &icons::SEARCH, theme::TEXT_FAINT());
+    // Réglages ouverts par-dessus : le clavier est pour eux.
+    if ui.memory(|m| m.top_modal_layer().is_none()) {
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+            resp.request_focus();
+        }
+        if (resp.lost_focus() || !query.is_empty()) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) && !query.is_empty() {
+            query.clear();
+            resp.mark_changed();
+        }
+    }
+    resp.on_hover_text(label)
 }
 
 /// Problème : quoi faire, puis le détail technique à copier.

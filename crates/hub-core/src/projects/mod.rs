@@ -3,7 +3,7 @@
 pub mod engines;
 pub mod launch;
 pub mod metadata;
-mod scan;
+pub(crate) mod scan;
 mod uproject;
 
 use std::path::PathBuf;

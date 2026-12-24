@@ -25,6 +25,8 @@ colors! {
     ACCENT = 0xC9B27C;
     DANGER = 0xF08278;
     CONTROL_BORDER = 0x787878;
+    TEXT_DISABLED = 0x666666;
+    DOC_PAPER = 0xF4F4F1;
 }
 
 /// Espace à gauche pour que la barre flottante ne recouvre jamais le contenu.
@@ -34,10 +36,19 @@ pub const CONTENT_LEFT_NARROW: i8 = 88;
 /// Sous cette largeur de fenêtre, les marges se réduisent.
 pub const NARROW_W: f32 = 900.0;
 
+/// Taille du texte courant.
+pub const BODY: f32 = 14.0;
+
 const TITLE_FONT: &str = "titres";
+const TEXT_FONT: &str = "documents";
 
 pub fn title_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(TITLE_FONT.into()))
+}
+
+/// Texte des documents.
+pub fn text_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(TEXT_FONT.into()))
 }
 
 /// Voile clair, de la couleur du texte.
@@ -68,6 +79,9 @@ pub fn apply(ctx: &egui::Context) {
     interface.insert(interface.len().min(1), "inter".into());
     fonts.families.insert(FontFamily::Proportional, interface);
     fonts.families.insert(FontFamily::Name(TITLE_FONT.into()), std::iter::once("inter-bold".into()).chain(base).collect());
+    let mut documents = fonts.families[&FontFamily::Proportional].clone();
+    documents.insert(0, "inter".into());
+    fonts.families.insert(FontFamily::Name(TEXT_FONT.into()), documents);
     ctx.set_fonts(fonts);
 
     ctx.set_visuals(egui::Visuals::dark());

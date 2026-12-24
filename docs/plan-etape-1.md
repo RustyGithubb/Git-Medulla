@@ -148,7 +148,8 @@ Ordre : T1 à T6 donnent une première version utilisable (lister et ouvrir ses 
 ### T10. Documents et lecteur d'images
 
 - **Objectif :** lister les documents, les chercher par nom, lire PNG et JPG avec zoom, ouvrir les autres formats avec l'app du système.
-- **Fichiers :** `crates/hub-core/src/library.rs`, `crates/hub-app/src/project/documents.rs`, `crates/hub-app/src/reader/{mod.rs, image.rs}` (base : `lightbox.rs` de WorkTable).
+- **Fichiers :** `crates/hub-core/src/documents.rs`, `crates/hub-app/src/render.rs`, `crates/hub-app/src/library/{documents.rs, reader.rs}`.
+- **Contenu :** tout le projet est parcouru, sauf les dossiers cachés et les quatre dossiers ignorés ; `Docs/` vient en premier, puis les plus récents (2 000 documents au plus). Première page des PDF avec `hayro`, début des Markdown. Seuls des formats de documents connus sont listés et ouverts, jamais un programme. En attendant T12, les PDF s'ouvrent avec l'app du système.
 - **Test automatique :** l'index classe PDF, image, Markdown et autre, et exclut les quatre dossiers ignorés. La recherche trouve sans tenir compte de la casse. Une image 4K générée est décodée hors du fil d'interface, et une image corrompue donne une erreur.
 - **Vérification Dorian :** ouvrir une image 4K, zoomer, redimensionner pendant le chargement, ouvrir un `.docx` hors de l'app.
 - **Dépendances :** T9.
@@ -156,8 +157,8 @@ Ordre : T1 à T6 donnent une première version utilisable (lister et ouvrir ses 
 ### T11. Lecteur Markdown
 
 - **Objectif :** lire un document Markdown avec zoom, titres, listes imbriquées, tableaux et images locales.
-- **Fichiers :** `crates/hub-app/src/reader/{markdown.rs, inline.rs}`, `crates/hub-app/Cargo.toml`, `tests/fixtures/docs/`.
-- **Contenu :** utiliser un vrai parseur (candidat : `pulldown-cmark`), car celui de WorkTable lit ligne à ligne.
+- **Fichiers :** `crates/hub-app/src/{markdown.rs, library/reader/markdown.rs}`, `crates/hub-app/Cargo.toml`, `tests/fixtures/docs/`.
+- **Contenu :** parseur `pulldown-cmark` (MIT). Images locales seulement ; une image en ligne est remplacée par son texte. Liens et images limités au dossier du projet ; un lien web s'ouvre dans le navigateur, au clic. Texte de 1 Mo au plus. Non pris en charge : liens vers un titre (`#titre`), notes de bas de page, formules.
 - **Test automatique :** le document de référence produit la suite de blocs attendue. Une image absente ou distante ne déclenche ni erreur fatale ni accès réseau.
 - **Vérification Dorian :** ouvrir le cahier des charges copié dans une copie de projet, puis comparer les tableaux avec un autre lecteur.
 - **Dépendances :** T10.

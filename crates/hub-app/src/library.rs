@@ -12,7 +12,9 @@ use hub_core::projects::metadata::Metadata;
 use hub_core::projects::{Project, launch};
 use hub_core::{Error, Result, vcs};
 
+mod documents;
 mod project;
+mod reader;
 
 use crate::app::Page;
 use crate::jobs::{self, Detail, Details, Found, Job, Poll, Scanning};
@@ -71,6 +73,9 @@ pub struct Library {
     cover: Option<Cover>,
     /// Projet quitté au clavier, qui reprend le focus dans la liste.
     returning: Option<PathBuf>,
+    /// Documents du dernier projet ouvert.
+    docs: Option<documents::Docs>,
+    reader: Option<reader::Reader>,
 }
 
 struct Cover {
@@ -115,11 +120,20 @@ impl Library {
             show_hidden: false,
             cover: None,
             returning: None,
+            docs: None,
+            reader: None,
         }
     }
 
-    /// Lit en grand l'image du projet qui s'ouvre.
-    pub fn load_cover(&mut self, ctx: &egui::Context, file: &Path) {
+    /// Prépare la page du projet qui s'ouvre : image en grand et documents.
+    pub fn enter(&mut self, ctx: &egui::Context, file: &Path) {
+        match &mut self.docs {
+            Some(docs) if docs.project == file => docs.refresh(ctx),
+            docs => *docs = Some(documents::Docs::new(ctx, file)),
+        }
+        if self.cover.as_ref().is_some_and(|c| c.file == file) {
+            return;
+        }
         if let Some(row) = self.rows.iter().find(|r| r.project.file == file) {
             self.cover = Some(Cover { file: file.to_path_buf(), job: Some(jobs::cover(ctx, row.project.clone())), texture: None });
         }
@@ -168,6 +182,9 @@ impl Library {
                 Detail::Git(file, status) => self.infos.entry(file).or_default().git = Some(status),
                 Detail::Metadata(file, m) => self.infos.entry(file).or_default().metadata = Some(m),
             }
+        }
+        if let Some(docs) = &mut self.docs {
+            docs.update(ctx);
         }
         if let Some(cover) = &mut self.cover
             && let Some(job) = &cover.job
@@ -466,15 +483,21 @@ impl Library {
     }
 
     fn open_folder(&mut self, i: usize) {
-        if let Some(dir) = self.rows[i].project.file.parent() {
-            match launch::open_folder(dir) {
-                // Attendu dans un fil à part ; l'explorateur de Windows répond toujours par une erreur.
-                Ok(mut child) => {
-                    self.open_error = None;
-                    std::thread::spawn(move || child.wait());
-                }
-                Err(e) => self.open_error = Some((self.rows[i].project.file.clone(), e)),
+        let file = self.rows[i].project.file.clone();
+        if let Some(dir) = file.parent() {
+            self.launched(&file, launch::open_folder(dir));
+        }
+    }
+
+    /// Ouverture d'un dossier ou d'un document du projet par le système.
+    fn launched(&mut self, project: &Path, child: Result<std::process::Child>) {
+        match child {
+            // Attendu dans un fil à part ; l'explorateur de Windows répond toujours par une erreur.
+            Ok(mut child) => {
+                self.open_error = None;
+                std::thread::spawn(move || child.wait());
             }
+            Err(e) => self.open_error = Some((project.to_path_buf(), e)),
         }
     }
 

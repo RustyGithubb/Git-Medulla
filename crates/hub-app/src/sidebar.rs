@@ -18,7 +18,7 @@ pub fn pages(ctx: &egui::Context, window: Rect, current: &Page) -> Option<Page> 
     pill(ctx, "nav_pages", Pos2::new(window.left() + SCREEN_MARGIN, window.center().y - height / 2.0), |ui| {
         for page in Page::ALL {
             let icon = match page {
-                Page::Library | Page::Project(_) => library_icon,
+                Page::Library | Page::Project(_) | Page::Document { .. } => library_icon,
             };
             // La page d'un projet fait partie de la bibliothèque.
             let on = page == *current || matches!((&page, current), (Page::Library, Page::Project(_)));

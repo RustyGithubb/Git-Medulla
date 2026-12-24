@@ -10,9 +10,10 @@ pub enum Icon {
     /// Cadran : cercle et tracé intérieur.
     Dial(&'static [(f32, f32)]),
     DashedCircle,
+    Lens,
 }
 
-use Icon::{DashedCircle, Dial, Lines};
+use Icon::{DashedCircle, Dial, Lens, Lines};
 
 pub const CHECK: Icon = Lines(&[&[(3.0, 8.5), (6.2, 11.5), (13.0, 4.5)]]);
 pub const PENCIL: Icon = Lines(&[&[(10.5, 2.5), (13.5, 5.5), (6.0, 13.0), (2.0, 14.0), (3.0, 10.0), (10.5, 2.5)]]);
@@ -47,6 +48,16 @@ pub const CUBE: Icon =
 pub const DISK: Icon = Lines(&[&[(2.0, 9.5), (14.0, 9.5), (14.0, 13.5), (2.0, 13.5), (2.0, 9.5), (4.0, 2.5), (12.0, 2.5), (14.0, 9.5)], &[(11.0, 11.5), (11.8, 11.5)]]);
 pub const FOLDER: Icon = Lines(&[&[(2.0, 4.5), (2.0, 13.0), (14.0, 13.0), (14.0, 5.5), (8.0, 5.5), (6.5, 3.5), (2.0, 3.5), (2.0, 4.5)]]);
 pub const BACK: Icon = Lines(&[&[(9.5, 3.0), (4.5, 8.0), (9.5, 13.0)]]);
+pub const NEXT: Icon = Lines(&[&[(6.5, 3.0), (11.5, 8.0), (6.5, 13.0)]]);
+pub const DOCUMENT: Icon = Lines(&[&[(3.5, 1.5), (9.5, 1.5), (12.5, 4.5), (12.5, 14.5), (3.5, 14.5), (3.5, 1.5)], &[(9.5, 1.5), (9.5, 4.5), (12.5, 4.5)]]);
+pub const FIT: Icon = Lines(&[
+    &[(2.0, 5.5), (2.0, 2.0), (5.5, 2.0)],
+    &[(10.5, 2.0), (14.0, 2.0), (14.0, 5.5)],
+    &[(14.0, 10.5), (14.0, 14.0), (10.5, 14.0)],
+    &[(5.5, 14.0), (2.0, 14.0), (2.0, 10.5)],
+]);
+pub const ELSEWHERE: Icon = Lines(&[&[(7.0, 3.0), (2.5, 3.0), (2.5, 13.5), (13.0, 13.5), (13.0, 9.0)], &[(9.5, 2.0), (14.0, 2.0), (14.0, 6.5)], &[(14.0, 2.0), (7.5, 8.5)]]);
+pub const SEARCH: Icon = Lens;
 pub const PLAY: Icon = Lines(&[&[(5.0, 3.0), (13.0, 8.0), (5.0, 13.0), (5.0, 3.0)]]);
 
 pub fn paint(p: &Painter, rect: Rect, icon: &Icon, color: Color32) {
@@ -61,6 +72,10 @@ pub fn paint(p: &Painter, rect: Rect, icon: &Icon, color: Color32) {
         Dial(hands) => {
             p.circle_stroke(at(&(8.0, 8.0)), 6.0 * k, stroke);
             line(hands);
+        }
+        Lens => {
+            p.circle_stroke(at(&(7.0, 7.0)), 4.5 * k, stroke);
+            line(&[(10.3, 10.3), (14.0, 14.0)]);
         }
         DashedCircle => {
             const N: u8 = 8;
@@ -84,17 +99,30 @@ pub fn show(ui: &mut egui::Ui, icon: &Icon, size: f32, color: Color32) {
 
 /// Bouton à icône seule : bulle et nom accessible identiques.
 pub fn button(ui: &egui::Ui, rect: Rect, icon: &Icon, label: &str, fill: Color32) -> Response {
-    let resp = ui.interact(rect, ui.scope_id().with(label), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    let fill = if resp.is_pointer_button_down_on() {
-        theme::blend(theme::SURFACE_HI(), theme::TEXT(), 0.10)
+    icon_button(ui, ui.interact(rect, ui.scope_id().with(label), Sense::click()), icon, label, fill, true)
+}
+
+/// Le même, de 28 points, placé à la suite.
+pub fn small_button(ui: &mut egui::Ui, icon: &Icon, label: &str, enabled: bool) -> Response {
+    let (_, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), if enabled { Sense::click() } else { Sense::hover() });
+    icon_button(ui, resp, icon, label, Color32::TRANSPARENT, enabled)
+}
+
+fn icon_button(ui: &egui::Ui, resp: Response, icon: &Icon, label: &str, fill: Color32, enabled: bool) -> Response {
+    let rect = resp.rect;
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    let (fill, ink) = if !enabled {
+        (fill, theme::TEXT_DISABLED())
+    } else if resp.is_pointer_button_down_on() {
+        (theme::blend(theme::SURFACE_HI(), theme::TEXT(), 0.10), theme::TEXT())
     } else if resp.hovered() {
-        theme::blend(theme::SURFACE_HI(), theme::TEXT(), 0.06)
+        (theme::blend(theme::SURFACE_HI(), theme::TEXT(), 0.06), theme::TEXT())
     } else {
-        fill
+        (fill, theme::TEXT())
     };
     ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
-    paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(16.0, 16.0)), icon, theme::TEXT());
+    paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(16.0, 16.0)), icon, ink);
     theme::focus_ring(ui.painter(), &resp, rect, 8);
-    resp.on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand)
+    let resp = resp.on_hover_text(label);
+    if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }

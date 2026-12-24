@@ -18,10 +18,12 @@ pub struct Transition {
     texture: Option<egui::TextureHandle>,
     asked: Instant,
     started: Option<Instant>,
+    /// Toute la largeur, navigation comprise : elle n'existe pas dans le lecteur.
+    pub full: bool,
 }
 
 impl Transition {
-    pub fn start(ctx: &egui::Context, next: Page) -> Transition {
+    pub fn start(ctx: &egui::Context, next: Page, full: bool) -> Transition {
         let shot = Arc::new(Mutex::new(None));
         let (slot, c) = (shot.clone(), ctx.clone());
         ctx.request_screenshot(move |image| {
@@ -35,7 +37,7 @@ impl Transition {
             });
         });
         ctx.request_repaint();
-        Transition { next: Some(next), shot, texture: None, asked: Instant::now(), started: None }
+        Transition { next: Some(next), shot, texture: None, asked: Instant::now(), started: None, full }
     }
 
     /// Page à mettre en place maintenant, au milieu du passage.

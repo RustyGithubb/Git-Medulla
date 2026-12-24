@@ -5,7 +5,7 @@ use std::process::{Child, Command, Stdio};
 
 use super::Project;
 use super::engines::Engine;
-use crate::{Error, Result};
+use crate::{Error, Result, documents};
 
 #[derive(Clone, Copy)]
 enum System {
@@ -48,25 +48,37 @@ pub fn open_folder(dir: &Path) -> Result<Child> {
     if !dir.is_dir() {
         return Err(Error::new("Ce dossier n'existe plus. Relance la recherche.", format!("{} : dossier absent", dir.display())));
     }
-    spawn(folder_command(dir), "Le dossier n'a pas pu être ouvert.")
+    spawn(system_command(dir), "Le dossier n'a pas pu être ouvert.")
+}
+
+/// Ouvre un document avec l'application par défaut du système. Seuls les formats de documents
+/// sont acceptés : un script ou un programme serait exécuté.
+pub fn open_document(file: &Path) -> Result<Child> {
+    if documents::kind(file).is_none() {
+        return Err(Error::new("Le Hub n'ouvre que des documents.", format!("{} : format refusé", file.display())));
+    }
+    if !file.is_file() {
+        return Err(Error::new("Ce document n'est plus à cet endroit.", format!("{} : fichier absent", file.display())));
+    }
+    spawn(system_command(file), "Le document n'a pas pu être ouvert.")
 }
 
 #[cfg(windows)]
-fn folder_command(dir: &Path) -> Command {
+fn system_command(path: &Path) -> Command {
     use std::os::windows::process::CommandExt;
     let mut command = Command::new("explorer.exe");
     // Toujours entre guillemets : l'explorateur coupe un chemin non protégé à la virgule.
     let mut quoted = std::ffi::OsString::from("\"");
-    quoted.push(dir);
+    quoted.push(path);
     quoted.push("\"");
     command.raw_arg(quoted);
     command
 }
 
 #[cfg(not(windows))]
-fn folder_command(dir: &Path) -> Command {
+fn system_command(path: &Path) -> Command {
     let mut command = Command::new("xdg-open");
-    command.arg(dir);
+    command.arg(path);
     command
 }
 
@@ -112,5 +124,9 @@ mod tests {
         assert!(incomplet.message.contains("incomplet"));
         assert!(incomplet.detail.contains("UnrealEditor"));
         assert!(open_folder(&dir.path().join("absent")).is_err());
+        assert!(open_document(&dir.path().join("absent.pdf")).is_err());
+        let script = dir.path().join("piège.sh");
+        std::fs::write(&script, "").unwrap();
+        assert!(open_document(&script).unwrap_err().detail.contains("refusé"));
     }
 }

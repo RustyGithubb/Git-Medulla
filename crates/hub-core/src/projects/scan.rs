@@ -83,6 +83,6 @@ fn unreadable(dir: &Path, e: &io::Error) -> Error {
     )
 }
 
-pub(super) fn is_ignored(name: &OsStr) -> bool {
+pub(crate) fn is_ignored(name: &OsStr) -> bool {
     IGNORED.iter().any(|i| name.eq_ignore_ascii_case(i))
 }

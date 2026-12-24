@@ -1,5 +1,5 @@
 //! Page d'un projet : bande avec l'image, le nom, l'état et le bouton d'ouverture.
-//! Documents, post-its et versions viendront dessous.
+//! Les documents sont dessous ; post-its et versions viendront ensuite.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use eframe::egui::{self, Color32, CornerRadius, Galley, Pos2, Rect, RichText, Shape, Stroke, StrokeKind, Vec2, pos2, vec2};
 use hub_core::projects::engines;
 
-use super::{Info, Library, Pick, Row, ago, engine_name, size};
+use super::{Info, Library, Pick, Row, ago, documents::Chosen, engine_name, size};
 use crate::app::Page;
 use crate::icons::{self, Icon};
 use crate::{theme, widgets};
@@ -36,14 +36,16 @@ enum Action {
     Folder,
     Engine,
     Scan,
+    Document(Chosen),
 }
 
 impl Library {
     /// Renvoie la page suivante si l'utilisateur la quitte.
     pub fn project_page(&mut self, ui: &mut egui::Ui, file: &Path) -> Option<Page> {
         let ctx = ui.ctx().clone();
+        self.reader = None;
         let action = super::scrolled(ui, "projet", |ui| {
-            let action = match self.rows.iter().find(|r| r.project.file == file) {
+            let mut action = match self.rows.iter().find(|r| r.project.file == file) {
                 Some(row) => {
                     let texture = self.cover.as_ref().filter(|c| c.file == file).and_then(|c| c.texture.as_ref());
                     let state = State {
@@ -61,11 +63,17 @@ impl Library {
                 widgets::error(ui, e);
             }
             self.notices(ui, Some(file));
+            if let Some(docs) = self.docs.as_mut().filter(|d| d.project == file)
+                && let Some(chosen) = docs.show(ui)
+            {
+                action = Some(Action::Document(chosen));
+            }
             action
         });
         match action? {
             Action::Back { keyboard } => return Some(self.leave(file, keyboard)),
             Action::Scan => self.scan(&ctx),
+            Action::Document(chosen) => return self.open_document(file, &chosen.document.path),
             action => {
                 let i = self.rows.iter().position(|r| r.project.file == file)?;
                 match action {
@@ -325,7 +333,7 @@ fn status(ui: &mut egui::Ui, row: &Row, state: &State) -> Option<Action> {
     action
 }
 
-fn since(date: SystemTime) -> std::time::Duration {
+pub(super) fn since(date: SystemTime) -> std::time::Duration {
     SystemTime::now().duration_since(date).unwrap_or_default()
 }
 
