@@ -1,0 +1,6 @@
+# Mêmes fichiers sous Windows et Linux : sans cela, Git y change les fins de ligne,
+# ce qui abîme les PDF d'essai sans octet nul.
+* text=auto eol=lf
+*.pdf binary
+*.png binary
+*.otf binary
