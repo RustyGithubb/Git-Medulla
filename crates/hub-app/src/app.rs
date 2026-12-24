@@ -4,28 +4,35 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Margin};
 
+use crate::library::Library;
 use crate::matiere::Matiere;
 use crate::prefs::Prefs;
 use crate::settings::SettingsPanel;
-use crate::{sidebar, theme, titlebar, widgets};
+use crate::transition::Transition;
+use crate::{sidebar, theme, titlebar};
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Page {
     Library,
+    /// Chemin du `.uproject`.
+    Project(PathBuf),
 }
 
 impl Page {
+    /// Pages de la barre de navigation.
     pub const ALL: [Page; 1] = [Page::Library];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(&self) -> &'static str {
         match self {
             Page::Library => t!("Bibliothèque", "Library"),
+            Page::Project(_) => t!("Projet", "Project"),
         }
     }
 }
 
 pub struct App {
     page: Page,
+    transition: Option<Transition>,
     prefs: Prefs,
     /// Dernières préférences enregistrées, ou dont l'enregistrement a échoué (`save_error`).
     saved: Prefs,
@@ -35,18 +42,35 @@ pub struct App {
     prefs_file: Option<PathBuf>,
     matiere: Matiere,
     settings: SettingsPanel,
+    library: Library,
 }
 
 impl App {
-    pub fn new() -> App {
+    pub fn new(ctx: &egui::Context) -> App {
         let prefs_file = hub_core::paths::config_file().ok().map(|f| f.with_file_name("apparence.toml"));
         let prefs = prefs_file.as_deref().map(Prefs::load).unwrap_or_default();
-        App { page: Page::Library, saved: prefs.clone(), prefs, save_error: None, prefs_file, matiere: Matiere::default(), settings: SettingsPanel::default() }
+        App {
+            page: Page::Library,
+            transition: None,
+            saved: prefs.clone(),
+            prefs,
+            save_error: None,
+            prefs_file,
+            matiere: Matiere::default(),
+            settings: SettingsPanel::default(),
+            library: Library::new(ctx),
+        }
     }
 
-    /// Seul endroit où la page change : la transition (flou, 300 ms) s'y branchera.
-    fn go(&mut self, page: Page) {
-        self.page = page;
+    /// Seul endroit où un changement de page se demande.
+    fn go(&mut self, ctx: &egui::Context, page: Page) {
+        if page == self.page {
+            return;
+        }
+        if let Page::Project(file) = &page {
+            self.library.load_cover(ctx, file);
+        }
+        self.transition = Some(Transition::start(ctx, page));
     }
 
     fn write_prefs(&mut self) {
@@ -83,27 +107,61 @@ impl eframe::App for App {
         titlebar::apply_system_frame(&ctx, self.prefs.system_frame);
         titlebar::set_mac_style(self.prefs.window_style == crate::prefs::WindowStyle::MacCustom);
 
+        self.library.update(&ctx, frame);
+        // Un menu ouvert se ferme avec Échap, sans quitter la page.
+        let popup = egui::Popup::is_any_open(&ctx);
+        if let Some(t) = &mut self.transition {
+            if let Some(page) = t.step(&ctx) {
+                self.page = page;
+            }
+            if t.done() {
+                self.transition = None;
+            }
+        }
+
         let corner = titlebar::window_corner(&ctx);
         self.matiere.update(&ctx, frame, &self.prefs.matiere);
         self.matiere.peindre(&ctx, ui.painter(), window, corner, &self.prefs.matiere);
 
-        let margin = Margin { left: theme::CONTENT_LEFT_INSET, right: 32, top: 36, bottom: 32 };
+        let (left, right) = if window.width() < theme::NARROW_W { (theme::CONTENT_LEFT_NARROW, 16) } else { (theme::CONTENT_LEFT_INSET, 32) };
+        let margin = Margin { left, right, top: 36, bottom: 32 };
         let bg = egui::Frame::new().corner_radius(corner).stroke(titlebar::window_stroke(&ctx)).inner_margin(margin);
-        egui::CentralPanel::no_frame().frame(bg).show(ui, |ui| match self.page {
-            Page::Library => {
-                widgets::page_header(ui, crate::NAME, Page::Library.label());
-                widgets::empty_state(ui, t!("Aucun projet", "No project"), t!("La recherche de projets arrive à la prochaine étape.", "Project search comes with the next step."));
+        egui::CentralPanel::no_frame().frame(bg).show(ui, |ui| {
+            if let Some(t) = &self.transition {
+                ui.multiply_opacity(t.page_opacity());
+            }
+            let next = match &self.page {
+                Page::Library => self.library.page(ui),
+                Page::Project(file) => self.library.project_page(ui, file),
+            };
+            // Page en train de partir : elle ne relance rien.
+            if let Some(page) = next.filter(|_| self.transition.as_ref().is_none_or(Transition::arrived)) {
+                self.go(&ctx, page);
             }
         });
+        if let Some(t) = &self.transition {
+            let area = egui::Rect::from_min_max(window.min + egui::vec2(f32::from(left) - 8.0, titlebar::HEIGHT), window.max);
+            t.paint(ui.painter(), window, area.shrink2(egui::vec2(0.0, 1.0)));
+        }
 
-        if let Some(page) = sidebar::pages(&ctx, window, self.page) {
-            self.go(page);
+        if let Some(page) = sidebar::pages(&ctx, window, &self.page) {
+            self.go(&ctx, page);
         }
         if sidebar::gear(&ctx, window, self.settings.is_open()) {
             self.settings.toggle(&ctx);
         }
-        self.settings.show(&ctx, &mut self.prefs, &self.matiere, self.save_error.as_deref());
+        self.settings.show(&ctx, &mut self.prefs, &self.matiere, &mut self.library, self.save_error.as_deref());
         titlebar::show(&ctx, window);
+        // Après les réglages, qui se ferment aussi avec Échap.
+        if let Page::Project(file) = &self.page
+            && !popup
+            && !self.settings.is_open()
+            && self.transition.as_ref().is_none_or(Transition::arrived)
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            let page = self.library.leave(file, true);
+            self.go(&ctx, page);
+        }
 
         // Curseur en cours de glissement : une seule écriture, au relâchement.
         if !ctx.input(|i| i.pointer.any_down()) {

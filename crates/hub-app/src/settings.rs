@@ -2,10 +2,11 @@
 
 use eframe::egui::{self, Id, LayerId, Order, RichText, Stroke};
 
+use crate::library::Library;
 use crate::matiere::{self, Matiere};
 use crate::overlay::{Backdrop, overlay_frame};
 use crate::prefs::{Prefs, WindowStyle};
-use crate::theme;
+use crate::{theme, widgets};
 
 const BACKDROP: &str = "reglages_fond";
 const PANEL: &str = "reglages_panneau";
@@ -23,8 +24,6 @@ pub struct SettingsPanel {
     raise_titlebar: bool,
     /// Élément qui avait le focus clavier à l'ouverture : il le retrouve à la fermeture.
     focus_before: Option<Id>,
-    /// Dernier élément focalisé, pour faire défiler le panneau jusqu'au suivant.
-    focus: Option<Id>,
 }
 
 impl SettingsPanel {
@@ -50,7 +49,7 @@ impl SettingsPanel {
         }
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, prefs: &mut Prefs, matiere: &Matiere, error: Option<&str>) {
+    pub fn show(&mut self, ctx: &egui::Context, prefs: &mut Prefs, matiere: &Matiere, library: &mut Library, error: Option<&str>) {
         if !self.visible {
             return;
         }
@@ -94,15 +93,12 @@ impl SettingsPanel {
                 }
                 scroll.show(ui, |ui| {
                     // Place de la barre de défilement et de l'anneau de focus.
-                    egui::Frame::new().inner_margin(egui::Margin { left: 4, right: 10, top: 0, bottom: 4 }).show(ui, |ui| appearance(ui, prefs, matiere));
-                    // Tab : l'élément focalisé reste visible.
-                    let focus = ctx.memory(|m| m.focused());
-                    if focus != self.focus {
-                        self.focus = focus;
-                        if let Some(r) = focus.and_then(|id| ctx.read_response(id)).filter(|r| r.layer_id == panel) {
-                            ui.scroll_to_rect(r.rect.expand(4.0), None);
-                        }
-                    }
+                    egui::Frame::new().inner_margin(egui::Margin { left: 4, right: 10, top: 0, bottom: 4 }).show(ui, |ui| {
+                        group(ui, t!("Dossiers scannés", "Scanned folders"), |ui| library.dirs_settings(ui));
+                        group(ui, t!("Moteurs Unreal", "Unreal engines"), |ui| library.engines_settings(ui));
+                        appearance(ui, prefs, matiere);
+                    });
+                    widgets::scroll_to_focus(ui);
                 });
             });
         });

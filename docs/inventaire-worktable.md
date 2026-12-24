@@ -64,6 +64,6 @@ Relevé le 24 décembre 2026 sur WorkTable 0.7.6, sans rien y modifier. Chemins 
 
 ## Licences
 
-- WorkTable n'a **pas de fichier LICENSE** ni de champ `license`. Dorian doit confirmer que son code peut être republié en MIT.
+- WorkTable n'a **pas de fichier LICENSE** ni de champ `license`. Dorian, seul auteur, a accepté le 24 décembre 2026 que le code repris soit republié en MIT.
 - Aucune dépendance sous GPL seule d'après `cargo metadata`. `spellbook`, `cssparser`, `selectors` et `option-ext` sont en MPL-2.0 : compatible, avec obligation de partager les modifications de ces crates.
 - Polices : la DA n'utilise qu'Inter (OFL 1.1, licence à joindre) et celles intégrées à egui. IBM Plex et Lato deviennent inutiles.

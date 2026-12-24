@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::uproject::decode;
+use super::{Project, uproject::decode};
 use crate::config::Config;
 use crate::{Error, Result};
 
@@ -81,11 +81,37 @@ pub fn detect() -> Detected {
     return Detected::default();
 }
 
-/// Trouve le moteur d'un projet : d'abord celui choisi à la main, puis ceux de la machine.
-pub fn resolve(association: Option<&str>, manual: &BTreeMap<String, PathBuf>, detected: &Detected) -> Result<Engine> {
+/// Le projet ne dit pas quel moteur il lui faut.
+pub fn unspecified(project: &Project) -> bool {
+    project.engine_association.as_deref().is_none_or(|a| normalize(a).is_empty())
+}
+
+/// Moteur d'un projet, choix faits à la main compris.
+pub fn resolve_project(project: &Project, config: &Config, detected: &Detected) -> Result<Engine> {
+    match config.project_engines.get(&project.file) {
+        Some(dir) if unspecified(project) => check("", dir),
+        _ => resolve(project.engine_association.as_deref(), &config.engines, detected),
+    }
+}
+
+/// Choisit le moteur d'un projet : pour lui seul s'il n'en indique aucun, sinon pour tous ceux qui
+/// ont la même `EngineAssociation`. Dossier refusé : les réglages ne changent pas.
+pub fn choose_for(config: &mut Config, project: &Project, dir: &Path) -> Result<Engine> {
+    match &project.engine_association {
+        Some(association) if !unspecified(project) => choose(config, association, dir),
+        _ => {
+            let engine = check("", dir)?;
+            config.project_engines.insert(project.file.clone(), dir.to_path_buf());
+            Ok(engine)
+        }
+    }
+}
+
+/// Trouve le moteur demandé : d'abord celui choisi à la main, puis ceux de la machine.
+fn resolve(association: Option<&str>, manual: &BTreeMap<String, PathBuf>, detected: &Detected) -> Result<Engine> {
     let id = normalize(association.unwrap_or_default());
     if id.is_empty() {
-        return Err(Error::new("Ce projet n'indique pas sa version d'Unreal. Ouvre-le une fois depuis le moteur voulu.", "EngineAssociation absente ou vide"));
+        return Err(Error::new("Ce projet n'indique pas sa version d'Unreal. Choisis son moteur dans les réglages.", "EngineAssociation absente ou vide"));
     }
     let declared = detected.entries.iter().filter(|(i, _)| normalize(i) == id).map(|(_, dir)| dir);
     let mut tried = Vec::new();
@@ -107,7 +133,7 @@ pub fn resolve(association: Option<&str>, manual: &BTreeMap<String, PathBuf>, de
 
 /// Associe un dossier choisi à la main aux projets qui ont cette `EngineAssociation`.
 /// Dossier refusé : les réglages ne changent pas.
-pub fn choose(config: &mut Config, association: &str, dir: &Path) -> Result<Engine> {
+fn choose(config: &mut Config, association: &str, dir: &Path) -> Result<Engine> {
     let id = normalize(association);
     let engine = check(&id, dir)?;
     config.engines.insert(id, dir.to_path_buf());
@@ -242,5 +268,30 @@ mod tests {
         std::fs::write(&broken, "{ \"InstallationList\": ").unwrap();
         d.add_file(&broken, windows::parse_launcher);
         assert_eq!(d.warnings.len(), 1);
+    }
+
+    #[test]
+    fn projet_sans_version_a_son_propre_moteur() {
+        let project = |name: &str, association: Option<&str>| Project {
+            name: name.into(),
+            file: format!("/jeux/{name}.uproject").into(),
+            engine_association: association.map(Into::into),
+            problem: None,
+        };
+        let (none, other, known) = (project("Été", None), project("Autre", None), project("Connu", Some("5.7")));
+        let mut config = Config::default();
+        assert!(choose_for(&mut config, &none, Path::new("/absent")).is_err());
+        assert_eq!(config, Config::default());
+
+        choose_for(&mut config, &none, &engine_574()).unwrap();
+        assert_eq!(resolve_project(&none, &config, &Detected::default()).unwrap().dir, engine_574());
+        assert!(resolve_project(&other, &config, &Detected::default()).is_err(), "le choix ne vaut que pour ce projet");
+        assert!(resolve_project(&known, &config, &Detected::default()).is_err());
+        choose_for(&mut config, &known, &engine_574()).unwrap();
+        assert_eq!(config.engines.len(), 1);
+
+        // Moteur supprimé depuis.
+        config.project_engines.insert(none.file.clone(), "/absent".into());
+        assert!(resolve_project(&none, &config, &Detected::default()).is_err());
     }
 }

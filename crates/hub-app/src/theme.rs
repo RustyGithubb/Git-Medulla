@@ -29,6 +29,7 @@ colors! {
 
 /// Espace à gauche pour que la barre flottante ne recouvre jamais le contenu.
 pub const CONTENT_LEFT_INSET: i8 = 104;
+pub const CONTENT_LEFT_NARROW: i8 = 88;
 
 /// Sous cette largeur de fenêtre, les marges se réduisent.
 pub const NARROW_W: f32 = 900.0;

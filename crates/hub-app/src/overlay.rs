@@ -40,7 +40,9 @@ impl Backdrop {
         // flouté apparaît dès qu'il est prêt, pendant le fondu).
         ctx.request_screenshot(move |img| {
             std::thread::spawn(move || {
-                let blurred = blur(&img, 4, 3);
+                let mut blurred = blur(&img, 4, 3);
+                // Opaque, même quand la fenêtre ne l'est pas.
+                blurred.pixels.iter_mut().for_each(|p| *p = Color32::from_rgb(p.r(), p.g(), p.b()));
                 if let Ok(mut s) = slot.lock() {
                     *s = Some(Arc::new(blurred));
                 }
@@ -120,13 +122,13 @@ pub fn overlay_frame() -> egui::Frame {
 }
 
 /// Flou approchant un flou gaussien : réduction d'un facteur `down`, puis `passes` flous boîte.
-fn blur(img: &ColorImage, down: usize, passes: usize) -> ColorImage {
+pub fn blur(img: &ColorImage, down: usize, passes: usize) -> ColorImage {
     let (w, h) = (img.size[0], img.size[1]);
     let (sw, sh) = ((w / down).max(1), (h / down).max(1));
-    let mut px: Vec<[f32; 3]> = vec![[0.0; 3]; sw * sh];
+    let mut px: Vec<[f32; 4]> = vec![[0.0; 4]; sw * sh];
     for y in 0..sh {
         for x in 0..sw {
-            let mut acc = [0.0f32; 3];
+            let mut acc = [0.0f32; 4];
             let mut n = 0.0;
             for dy in 0..down {
                 for dx in 0..down {
@@ -136,11 +138,12 @@ fn blur(img: &ColorImage, down: usize, passes: usize) -> ColorImage {
                         acc[0] += c.r() as f32;
                         acc[1] += c.g() as f32;
                         acc[2] += c.b() as f32;
+                        acc[3] += c.a() as f32;
                         n += 1.0;
                     }
                 }
             }
-            px[y * sw + x] = [acc[0] / n, acc[1] / n, acc[2] / n];
+            px[y * sw + x] = [acc[0] / n, acc[1] / n, acc[2] / n, acc[3] / n];
         }
     }
     let r = 3i64;
@@ -148,7 +151,7 @@ fn blur(img: &ColorImage, down: usize, passes: usize) -> ColorImage {
         let mut tmp = px.clone();
         for y in 0..sh {
             for x in 0..sw {
-                let mut acc = [0.0f32; 3];
+                let mut acc = [0.0f32; 4];
                 let mut n = 0.0;
                 for k in -r..=r {
                     let xx = (x as i64 + k).clamp(0, sw as i64 - 1) as usize;
@@ -156,14 +159,15 @@ fn blur(img: &ColorImage, down: usize, passes: usize) -> ColorImage {
                     acc[0] += c[0];
                     acc[1] += c[1];
                     acc[2] += c[2];
+                    acc[3] += c[3];
                     n += 1.0;
                 }
-                tmp[y * sw + x] = [acc[0] / n, acc[1] / n, acc[2] / n];
+                tmp[y * sw + x] = [acc[0] / n, acc[1] / n, acc[2] / n, acc[3] / n];
             }
         }
         for y in 0..sh {
             for x in 0..sw {
-                let mut acc = [0.0f32; 3];
+                let mut acc = [0.0f32; 4];
                 let mut n = 0.0;
                 for k in -r..=r {
                     let yy = (y as i64 + k).clamp(0, sh as i64 - 1) as usize;
@@ -171,12 +175,13 @@ fn blur(img: &ColorImage, down: usize, passes: usize) -> ColorImage {
                     acc[0] += c[0];
                     acc[1] += c[1];
                     acc[2] += c[2];
+                    acc[3] += c[3];
                     n += 1.0;
                 }
-                px[y * sw + x] = [acc[0] / n, acc[1] / n, acc[2] / n];
+                px[y * sw + x] = [acc[0] / n, acc[1] / n, acc[2] / n, acc[3] / n];
             }
         }
     }
-    let rgba: Vec<u8> = px.iter().flat_map(|c| [c[0] as u8, c[1] as u8, c[2] as u8, 255]).collect();
-    ColorImage::from_rgba_unmultiplied([sw, sh], &rgba)
+    let rgba: Vec<u8> = px.iter().flat_map(|c| [c[0] as u8, c[1] as u8, c[2] as u8, c[3] as u8]).collect();
+    ColorImage::from_rgba_premultiplied([sw, sh], &rgba)
 }

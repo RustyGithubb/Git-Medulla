@@ -1,6 +1,8 @@
 //! Catalogue des projets Unreal de la machine. Lecture seule : rien n'est écrit dans les projets.
 
 pub mod engines;
+pub mod launch;
+pub mod metadata;
 mod scan;
 mod uproject;
 

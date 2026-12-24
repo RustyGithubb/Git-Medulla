@@ -11,16 +11,18 @@ const PADDING: f32 = 8.0;
 const SCREEN_MARGIN: f32 = 16.0;
 
 /// Pilule des pages ; renvoie la page cliquée.
-pub fn pages(ctx: &egui::Context, window: Rect, current: Page) -> Option<Page> {
+pub fn pages(ctx: &egui::Context, window: Rect, current: &Page) -> Option<Page> {
     let n = Page::ALL.len() as f32;
     let height = n * BUTTON + (n - 1.0) * PADDING + 2.0 * PADDING;
     let mut clicked = None;
     pill(ctx, "nav_pages", Pos2::new(window.left() + SCREEN_MARGIN, window.center().y - height / 2.0), |ui| {
         for page in Page::ALL {
             let icon = match page {
-                Page::Library => library_icon,
+                Page::Library | Page::Project(_) => library_icon,
             };
-            if button(ui, page.label(), page == current, icon) {
+            // La page d'un projet fait partie de la bibliothèque.
+            let on = page == *current || matches!((&page, current), (Page::Library, Page::Project(_)));
+            if button(ui, page.label(), on, icon) {
                 clicked = Some(page);
             }
         }

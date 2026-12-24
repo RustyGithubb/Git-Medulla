@@ -5,6 +5,9 @@
 #[macro_use]
 mod i18n;
 mod app;
+mod icons;
+mod jobs;
+mod library;
 mod matiere;
 mod overlay;
 mod prefs;
@@ -12,6 +15,7 @@ mod settings;
 mod sidebar;
 mod theme;
 mod titlebar;
+mod transition;
 mod widgets;
 
 /// Nom provisoire.
@@ -46,7 +50,7 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| {
             theme::apply(&cc.egui_ctx);
-            Ok(Box::new(app::App::new()))
+            Ok(Box::new(app::App::new(&cc.egui_ctx)))
         }),
     )
 }

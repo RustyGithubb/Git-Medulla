@@ -13,7 +13,7 @@ fn fixtures() -> PathBuf {
 }
 
 fn run(dirs: &[PathBuf]) -> Scan {
-    scan(dirs, || false)
+    scan(dirs, |_| false)
 }
 
 fn names(s: &Scan) -> Vec<&str> {
@@ -103,7 +103,7 @@ fn annulation_en_cours_de_scan() {
         add_project(d, &format!("Jeu {i}"));
     }
     let calls = Cell::new(0);
-    let s = scan(&dirs, || {
+    let s = scan(&dirs, |_| {
         calls.set(calls.get() + 1);
         calls.get() > 2
     });

@@ -23,11 +23,13 @@ pub struct Config {
     pub hidden: BTreeSet<PathBuf>,
     /// Moteurs choisis à la main : `EngineAssociation` → dossier du moteur.
     pub engines: BTreeMap<String, PathBuf>,
+    /// Projets sans `EngineAssociation` : chemin du `.uproject` → dossier du moteur choisi.
+    pub project_engines: BTreeMap<PathBuf, PathBuf>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { schema: SCHEMA, scan_dirs: Vec::new(), pinned: BTreeSet::new(), hidden: BTreeSet::new(), engines: BTreeMap::new() }
+        Config { schema: SCHEMA, scan_dirs: Vec::new(), pinned: BTreeSet::new(), hidden: BTreeSet::new(), engines: BTreeMap::new(), project_engines: BTreeMap::new() }
     }
 }
 
@@ -118,8 +120,9 @@ mod tests {
         let config = Config {
             scan_dirs: vec![dir.path().join("Projets Unreal"), dir.path().join("Été 2026")],
             pinned: BTreeSet::from([project.clone()]),
-            hidden: BTreeSet::from([project]),
+            hidden: BTreeSet::from([project.clone()]),
             engines: BTreeMap::from([("5.7".into(), dir.path().join("Moteur 5.7.4")), ("{0A1B-2C}".into(), dir.path().join("Compilé"))]),
+            project_engines: BTreeMap::from([(project, dir.path().join("Moteur 5.7.4"))]),
             ..Config::default()
         };
 

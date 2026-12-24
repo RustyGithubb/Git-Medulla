@@ -123,21 +123,24 @@ Ordre : T1 à T6 donnent une première version utilisable (lister et ouvrir ses 
 - **Règles :**
   - Commande `git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch -z -- .`, avec `GIT_OPTIONAL_LOCKS=0` et `GIT_TERMINAL_PROMPT=0`.
   - Aucune commande réseau.
+  - Filtres définis dans le dépôt lui-même neutralisés aussi : ce sont des programmes, qu'un projet reçu en archive ferait lancer. Chaque sous-module est lu à part, avec les mêmes protections.
+  - Limite connue : avec `core.splitIndex` (rare), Git change la date de `.git/sharedindex.*`, pas son contenu.
+  - Filtres LFS neutralisés : ils écrivent dans `.git/lfs` pendant `status` (vérifié le 24 décembre 2026). Le Hub compare lui-même taille et empreinte SHA-256 des fichiers signalés avec leur pointeur LFS.
   - `core.fsmonitor` est neutralisé parce qu'il peut exécuter un programme configuré dans le dépôt.
 - **Test automatique :** dépôts créés à l'exécution dans un dossier temporaire.
   - Chaque ligne du tableau, plus un projet en sous-dossier d'un dépôt et des noms accentués.
   - Fichier « touché » sans changement de contenu : `.git/index` et tout l'arbre, `.git` compris, restent identiques octet par octet.
-  - Même contrôle avec les filtres LFS actifs. Le filtre `clean` de LFS pourrait écrire dans `.git/lfs` pendant `status`. Si le test le montre, il faut revoir la méthode avant de livrer.
+  - Même contrôle dans un dépôt LFS, avec un asset touché puis un asset vraiment modifié.
   - Adresse distante injoignable : le résultat est identique, sans attente.
 - **Vérification Dorian :** sur une copie d'un projet sous Git, modifier un asset et voir l'état, réseau coupé.
 - **Dépendances :** T6.
 
 ### T9. Page d'un projet
 
-- **Objectif :** une page unique sans onglets, selon `design/maquettes/projet.html` (DA à valider). Les post-its de l'équipe sont reportés à l'étape 2.
+- **Objectif :** une page unique sans onglets, selon `design/maquettes/projet.html` (validée le 24 décembre 2026). Les post-its de l'équipe sont reportés à l'étape 2.
 - **Transition :** brancher ici le passage entre pages (300 ms, ease-in-out, flou).
-- **Fichiers :** `crates/hub-app/src/project/{mod.rs, overview.rs, settings.rs}`, `library.rs`.
-- **Contenu :** état du projet, bouton d'ouverture, dossier, épinglage, masquage et moteur, selon la maquette. Rien n'est écrit dans `.hub/`.
+- **Fichiers :** `crates/hub-app/src/{icons.rs, transition.rs, library/project.rs}`, `library.rs`.
+- **Contenu :** état du projet, bouton d'ouverture, dossier et moteur, selon la maquette. Épingler et masquer restent dans la bibliothèque. Pas encore prévu dans une tâche : le panneau « Dernières versions » et le nombre exact de changements. Rien n'est écrit dans `.hub/`.
 - **Test automatique :** le moteur choisi pour un projet est relu après redémarrage. Couvrir ici les projets sans `EngineAssociation`, que T3 signale sans proposer de choix.
 - **Vérification Dorian :** aller de la bibliothèque à la page et revenir, à la souris et au clavier.
 - **Dépendances :** T7, T8.
@@ -190,7 +193,6 @@ Ordre : T1 à T6 donnent une première version utilisable (lister et ouvrir ses 
 
 **Bibliothèques et droits**
 - Les licences et capacités des candidats PDF ne sont pas vérifiées (c'est l'objet de T4).
-- WorkTable n'a pas de fichier LICENSE : Dorian doit confirmer la republication en MIT avant la publication du Hub.
 
 ## Question
 

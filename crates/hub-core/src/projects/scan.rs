@@ -24,19 +24,19 @@ pub struct Scan {
 }
 
 /// Cherche les projets dans `dirs`. À lancer hors du fil de l'interface ; la recherche s'arrête
-/// dès que `cancelled` renvoie vrai.
+/// dès que `cancelled`, appelé avant chaque dossier avec le nombre de projets trouvés, renvoie vrai.
 ///
 /// Les liens vers des dossiers ne sont pas suivis : ils peuvent mener à tout le disque (`z:` de
 /// Wine) ou à des dossiers système interdits (jonctions de `Documents` sous Windows). Un dossier
 /// choisi peut, lui, être un lien.
-pub fn scan(dirs: &[PathBuf], cancelled: impl Fn() -> bool) -> Scan {
+pub fn scan(dirs: &[PathBuf], cancelled: impl Fn(usize) -> bool) -> Scan {
     let mut out = Scan::default();
     // Déjà vus : évite les doublons quand des dossiers choisis se recouvrent.
     let mut seen = HashSet::new();
     let mut todo: Vec<PathBuf> = dirs.iter().rev().cloned().collect();
 
     while let Some(dir) = todo.pop() {
-        if cancelled() {
+        if cancelled(out.projects.len()) {
             out.cancelled = true;
             break;
         }
@@ -83,6 +83,6 @@ fn unreadable(dir: &Path, e: &io::Error) -> Error {
     )
 }
 
-fn is_ignored(name: &OsStr) -> bool {
+pub(super) fn is_ignored(name: &OsStr) -> bool {
     IGNORED.iter().any(|i| name.eq_ignore_ascii_case(i))
 }

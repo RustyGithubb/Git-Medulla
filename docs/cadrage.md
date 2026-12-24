@@ -15,7 +15,6 @@
 - Validation de la direction artistique et des maquettes (rendu non vu par les agents).
 - Nom et icône.
 - Système principal : Windows ou Linux.
-- Publication en MIT du code repris de WorkTable, qui n'a pas de licence.
 - Documents : dossier `Docs/` seul ou tout le projet.
 - Onglet « Réglages » d'un projet : le cahier des charges en fait un onglet, la règle 9 de Gardien DA veut un panneau. `plan-etape-1.md` l'affiche, les maquettes le masquent.
 - Thèmes à garder : Monochrome seul ou ceux de WorkTable.
