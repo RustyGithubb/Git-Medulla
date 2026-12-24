@@ -1,0 +1,15 @@
+[package]
+name = "essai-hayro"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+hayro = "=0.10.0"
+
+[profile.release]
+strip = true
+lto = "thin"
+
+[workspace]
