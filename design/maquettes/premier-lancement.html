@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Premier lancement : maquette UE Hub</title>
+<style>
+:root{--bg:#0E0E0E;--surface:#161616;--hi:#1F1F1F;--border:#2A2A2A;--ctl:#787878;--text:#EDEDED;--muted:#B0B0B0;--faint:#9C9C9C;--off:#666;--link:#4C9AFF;--accent:#C9B27C;--danger:#F08278;--hover:#2B2B2B;--sel:#444}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:#000;color:var(--text);font:14px/1.35 Ubuntu,"Ubuntu Light",Inter,system-ui,sans-serif}
+h1,h2,h3,.t{font-family:Inter,Ubuntu,system-ui,sans-serif;font-weight:700}
+.state{display:none;position:fixed;inset:0 0 36px 0;background:var(--bg);overflow:hidden;flex-direction:column}
+.state.default{display:flex}
+.state:target{display:flex;z-index:2}
+body:has(.state:target) .state.default:not(:target){display:none}
+.switch{position:fixed;left:0;right:0;bottom:0;height:36px;background:#000;border-top:1px dashed #555;display:flex;align-items:center;gap:4px;padding:0 8px;overflow-x:auto;white-space:nowrap;z-index:9;font:12px system-ui,sans-serif}
+.switch a{color:#bbb;padding:3px 8px;border:1px solid #444;border-radius:4px;text-decoration:none}
+.switch b{color:#888;font-weight:400;margin-right:4px}
+a{color:inherit}
+:focus-visible,.focus{outline:2px solid var(--text);outline-offset:2px}
+.tb{height:32px;flex:none;display:flex;justify-content:flex-end}
+.tb button{width:46px;height:32px;background:none;border:0;color:var(--muted);font:13px system-ui}
+.tb button:hover{background:rgba(237,237,237,.09);color:var(--text)}
+.tb button.x:hover{background:#C42B1C;color:#fff}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.pill{position:absolute;left:16px;width:56px;border-radius:28px;background:rgba(24,24,24,.95);border:1px solid var(--border);box-shadow:0 6px 24px rgba(0,0,0,.55);padding:8px;display:flex;flex-direction:column;gap:8px;align-items:center}
+.pill .n{width:40px;height:40px;border-radius:20px;display:flex;align-items:center;justify-content:center;color:var(--muted);text-decoration:none;background:none;border:0}
+.pill .n svg{width:20px;height:20px}
+.pill .n:hover{background:var(--hi);color:var(--text)}
+.pill .n.on{background:var(--text);color:var(--bg)}
+.pill hr{width:24px;border:0;border-top:1px solid var(--border)}
+.nav{top:96px}.gear{bottom:16px}
+.page{flex:1;min-height:0;display:flex;flex-direction:column;padding:4px 32px 32px 104px}
+.over{font-size:11px;font-weight:700;letter-spacing:.02em;color:var(--muted);text-transform:uppercase}
+.head{display:flex;align-items:center;gap:12px;min-height:40px;margin:4px 0 18px;flex-wrap:wrap}
+.head h1{font-size:32px;line-height:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.sp{flex:1}
+.count{color:var(--muted)}
+.cols{flex:1;min-height:0;display:flex;gap:8px}
+.pane{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px;overflow:auto;min-width:0}
+.side{width:260px;flex:none}
+.main{flex:1}
+.label{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin:4px 0 6px}
+.row{display:flex;align-items:center;gap:8px;min-height:32px;padding:4px 10px;border-radius:6px;color:var(--muted);text-decoration:none;background:none;border:0;width:100%;font:inherit;text-align:left}
+.row:hover{background:rgba(237,237,237,.03);color:var(--text)}
+.row.on{background:var(--text);color:var(--bg)}
+.row .c{margin-left:auto;font-size:12px}
+.row .el{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.ptitle{font-size:15px;margin-bottom:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:28px;padding:4px 12px;border-radius:8px;border:1px solid var(--ctl);background:var(--hi);color:var(--text);font:inherit;text-decoration:none;white-space:nowrap;cursor:pointer}
+.btn:hover{background:var(--hover)}
+.btn.primary{background:var(--text);border-color:var(--text);color:var(--bg);font-weight:700;min-height:34px;border-radius:10px}
+.btn.primary:hover{background:#d8d8d8}
+.btn.quiet{border-color:transparent;background:none;color:var(--muted)}
+.btn.quiet:hover{background:var(--hi);color:var(--text)}
+.btn.danger{border-color:var(--danger);color:var(--danger);background:none}
+.btn.danger:hover{background:var(--danger);color:var(--bg)}
+.btn[disabled]{color:var(--off);border-color:var(--border);border-style:dashed;background:none;cursor:default;font-weight:400}
+.field{display:flex;align-items:center;gap:8px;min-height:30px;padding:0 10px;border:1px solid var(--ctl);border-radius:8px;background:var(--bg);color:var(--faint)}
+.field input{background:none;border:0;outline:0;color:var(--text);font:inherit;width:170px;min-width:0}
+.field input::placeholder{color:var(--faint)}
+.field:focus-within{outline:2px solid var(--text);outline-offset:2px}
+.seg{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--border);border-radius:255px;background:var(--bg)}
+.seg a{height:26px;display:flex;align-items:center;padding:0 12px;border-radius:13px;font-size:13px;color:var(--muted);text-decoration:none}
+.seg a.on{background:var(--text);color:var(--bg)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.card{border:1px solid var(--border);border-radius:12px;background:var(--bg);overflow:hidden;display:flex;flex-direction:column}
+.card:hover{border-color:var(--muted)}
+.thumb{aspect-ratio:16/9;display:block;position:relative;flex:none}
+.thumb.none{background:var(--hi);display:flex;align-items:center;justify-content:center;color:var(--faint);gap:8px;font-size:11px}
+.cbody{padding:10px 12px 12px;display:flex;flex-direction:column;gap:8px}
+.cbody h3{font-size:15px;display:flex;align-items:center;gap:6px}
+.cbody h3 a{text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.meta{font-size:11px;color:var(--muted)}
+.badges{display:flex;gap:6px;flex-wrap:wrap;min-height:22px}
+.badge{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;border-radius:11px;border:1px solid var(--border);background:var(--surface);font-size:12px;color:var(--text);white-space:nowrap}
+.badge svg{width:13px!important;height:13px!important}
+.badge.new{border-color:var(--accent);color:var(--accent)}
+.badge.bad{border-color:var(--danger);color:var(--danger)}
+.badge.dash{border-style:dashed;border-color:var(--ctl);color:var(--muted)}
+.actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.banner{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;border:1px solid var(--border);border-radius:10px;background:var(--hi);margin-bottom:12px}
+.banner.bad{border-color:var(--danger)}
+.banner.bad>svg{color:var(--danger)}
+.banner p{flex:1;min-width:200px}
+.hint{font-size:11px;color:var(--faint)}
+.muted{color:var(--muted)}
+.empty{flex:1;min-height:75%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;color:var(--muted)}
+.spin{width:16px;height:16px;border:2px solid var(--border);border-top-color:var(--text);border-radius:8px;animation:r 1s linear infinite;flex:none}
+@keyframes r{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+.bar{height:6px;border-radius:3px;background:var(--border);overflow:hidden;min-width:120px;flex:1}
+.bar i{display:block;height:100%;background:var(--text)}
+.ghost{height:10px;border-radius:5px;background:var(--hi);margin:6px 0}
+.toast{position:absolute;right:24px;bottom:24px;display:flex;gap:10px;align-items:center;padding:8px 14px;border-radius:10px;background:var(--hi);border:1px solid var(--border);max-width:380px;z-index:3}
+.veil{position:absolute;inset:0;background:rgba(0,0,0,.55);backdrop-filter:blur(4px);z-index:4}
+.modal{position:absolute;z-index:5;left:50%;top:50%;transform:translate(-50%,-50%);width:360px;max-width:calc(100% - 40px);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px;box-shadow:0 18px 48px rgba(0,0,0,.65);display:flex;flex-direction:column;gap:12px}
+.modal h2{font-size:16px}
+.panel{position:absolute;z-index:5;left:16%;right:16%;top:16%;bottom:16%;background:rgba(22,22,22,.97);border:1px solid rgba(237,237,237,.11);border-radius:16px;box-shadow:0 18px 48px rgba(0,0,0,.65);padding:14px;display:flex;flex-direction:column}
+.scroll{overflow:auto;flex:1;min-height:0}
+.group{border-top:1px solid var(--border);margin-top:8px;padding-top:8px;display:flex;flex-direction:column;gap:8px}
+.sw{display:flex;gap:12px;align-items:center;padding:10px 14px;border:1px solid var(--border);border-radius:10px;background:var(--hi)}
+.sw .k{margin-left:auto;width:40px;height:22px;border-radius:11px;background:var(--border);border:1px solid var(--ctl);position:relative;flex:none}
+.sw .k::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:8px;background:var(--muted)}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.tile{height:74px;border-radius:10px;border:1px solid var(--border);background:var(--bg);padding:10px;display:flex;flex-direction:column;justify-content:space-between;font-size:12.5px;color:var(--text)}
+.tile i{display:block;height:30px;border-radius:6px;border:1px solid var(--border);background:var(--surface)}
+.tile.on{border:2px solid var(--accent)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:12px;margin-top:12px}
+.kv dt{color:var(--muted)}.kv dd{overflow-wrap:anywhere}
+.files{width:100%;border-collapse:collapse}
+.files td{padding:6px 8px;border-bottom:1px solid var(--border)}
+.files td:last-child{text-align:right;color:var(--muted);font-size:12px}
+code{font:13px Hack,"DejaVu Sans Mono",monospace}
+details{font-size:12px;color:var(--muted);width:100%}
+@media (max-width:899px){
+ .cols.lib{flex-direction:column}
+ .cols.lib>.side{width:auto;display:flex;gap:6px;overflow-x:auto;padding:8px;flex:none}
+ .cols.lib>.side .label,.cols.lib>.side .dirs{display:none}
+ .cols.lib>.side .row{width:auto;white-space:nowrap;flex:none}
+ .cols.proj{flex-direction:column;overflow:auto}
+ .cols.proj>.pane{width:auto;flex:none;overflow:visible}
+ .page{padding-left:88px;padding-right:16px;padding-bottom:16px}
+ .head{margin-bottom:10px}.head h1{font-size:24px}
+ .pill{left:8px}.nav{top:56px}
+ .panel{left:5%;right:5%}
+ .tiles{grid-template-columns:repeat(2,1fr)}
+}
+</style></head><body>
+<section class="state default" id="vide"><div class="tb"><button aria-label="Réduire">&#8211;</button><button aria-label="Agrandir">&#9633;</button><button class="x" aria-label="Fermer">&#10005;</button></div><div style="flex:1;min-height:0;overflow:auto;display:flex;padding:8px 20px 24px"><div style="margin:auto;width:640px;max-width:100%;display:flex;flex-direction:column;gap:12px"><div class="over">Premier lancement</div><h1 style="font-size:32px">Quels dossiers scanner ?</h1><p class="muted">Le Hub y cherche les fichiers .uproject. Il les lit seulement : rien n’est écrit dans tes projets.</p><div class="pane"><div class="empty"><div class="t">Aucun dossier choisi</div><div class="hint">Choisis le dossier où tu ranges tes projets Unreal.</div></div></div><div class="actions"><a class="btn primary focus" href="#pret" ><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>Ajouter un dossier</span></a><span class="sp"></span><button class="btn " disabled title="Ajoute d’abord un dossier"><span>Scanner</span></button></div></div></div></section><section class="state" id="pret"><div class="tb"><button aria-label="Réduire">&#8211;</button><button aria-label="Agrandir">&#9633;</button><button class="x" aria-label="Fermer">&#10005;</button></div><div style="flex:1;min-height:0;overflow:auto;display:flex;padding:8px 20px 24px"><div style="margin:auto;width:640px;max-width:100%;display:flex;flex-direction:column;gap:12px"><div class="over">Premier lancement</div><h1 style="font-size:32px">Quels dossiers scanner ?</h1><p class="muted">Le Hub y cherche les fichiers .uproject. Il les lit seulement : rien n’est écrit dans tes projets.</p><div class="pane"><div class="actions" style="min-height:40px"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5V13h12V5.5H8L6.5 3.5H2z"/></svg><code>D:\Jeux</code><span class="hint">ajouté</span><span class="sp"></span><button class="btn quiet" title="Retirer D:\Jeux de la liste" aria-label="Retirer"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div><div class="actions" style="min-height:40px"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5V13h12V5.5H8L6.5 3.5H2z"/></svg><code>D:\Prototypes</code><span class="hint">ajouté</span><span class="sp"></span><button class="btn quiet" title="Retirer D:\Prototypes de la liste" aria-label="Retirer"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div><div class="actions"><button class="btn " ><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>Ajouter un dossier</span></button><span class="sp"></span><a class="btn primary" href="#chargement" ><span>Scanner 2 dossiers</span></a></div></div></div></section><section class="state" id="chargement"><div class="tb"><button aria-label="Réduire">&#8211;</button><button aria-label="Agrandir">&#9633;</button><button class="x" aria-label="Fermer">&#10005;</button></div><div style="flex:1;min-height:0;overflow:auto;display:flex;padding:8px 20px 24px"><div style="margin:auto;width:640px;max-width:100%;display:flex;flex-direction:column;gap:12px"><div class="over">Premier lancement</div><h1 style="font-size:32px">Quels dossiers scanner ?</h1><p class="muted">Le Hub y cherche les fichiers .uproject. Il les lit seulement : rien n’est écrit dans tes projets.</p><div class="pane"><div class="actions" style="min-height:40px"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5V13h12V5.5H8L6.5 3.5H2z"/></svg><code>D:\Jeux</code><span class="hint">ajouté</span><span class="sp"></span><button class="btn quiet" title="Retirer D:\Jeux de la liste" aria-label="Retirer"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div><div class="actions" style="min-height:40px"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5V13h12V5.5H8L6.5 3.5H2z"/></svg><code>D:\Prototypes</code><span class="hint">ajouté</span><span class="sp"></span><button class="btn quiet" title="Retirer D:\Prototypes de la liste" aria-label="Retirer"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div><div class="banner " role="status"><span class="spin"></span><p>Scan en cours : 4 projets trouvés. Binaries, Intermediate, Saved et DerivedDataCache sont ignorés.</p><a class="btn " href="#pret" ><span>Annuler</span></a></div><div class="actions"><span class="sp"></span><a class="btn quiet" href="#reussi" ><span>Voir le résultat</span></a></div></div></div></section><section class="state" id="reussi"><div class="tb"><button aria-label="Réduire">&#8211;</button><button aria-label="Agrandir">&#9633;</button><button class="x" aria-label="Fermer">&#10005;</button></div><div style="flex:1;min-height:0;overflow:auto;display:flex;padding:8px 20px 24px"><div style="margin:auto;width:640px;max-width:100%;display:flex;flex-direction:column;gap:12px"><div class="over">Premier lancement</div><h1 style="font-size:32px">Quels dossiers scanner ?</h1><p class="muted">Le Hub y cherche les fichiers .uproject. Il les lit seulement : rien n’est écrit dans tes projets.</p><div class="pane"><div class="actions" style="min-height:40px"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><code>D:\Jeux</code><span class="hint">4 projets</span><span class="sp"></span><button class="btn quiet" title="Retirer D:\Jeux de la liste" aria-label="Retirer"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div><div class="actions" style="min-height:40px"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><code>D:\Prototypes</code><span class="hint">2 projets</span><span class="sp"></span><button class="btn quiet" title="Retirer D:\Prototypes de la liste" aria-label="Retirer"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div><div class="banner " role="status"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><p><b>6 projets trouvés.</b></p></div><div class="actions"><button class="btn " ><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>Ajouter un dossier</span></button><span class="sp"></span><a class="btn primary" href="bibliotheque.html" ><span>Voir la bibliothèque</span></a></div></div></div></section><section class="state" id="aucun"><div class="tb"><button aria-label="Réduire">&#8211;</button><button aria-label="Agrandir">&#9633;</button><button class="x" aria-label="Fermer">&#10005;</button></div><div style="flex:1;min-height:0;overflow:auto;display:flex;padding:8px 20px 24px"><div style="margin:auto;width:640px;max-width:100%;display:flex;flex-direction:column;gap:12px"><div class="over">Premier lancement</div><h1 style="font-size:32px">Quels dossiers scanner ?</h1><p class="muted">Le Hub y cherche les fichiers .uproject. Il les lit seulement : rien n’est écrit dans tes projets.</p><div class="pane"><div class="actions" style="min-height:40px"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5V13h12V5.5H8L6.5 3.5H2z"/></svg><code>D:\Documents</code><span class="hint">0 projet</span><span class="sp"></span><button class="btn quiet" title="Retirer D:\Documents de la liste" aria-label="Retirer"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div><div class="banner " role="status"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l6.5 11.5h-13zM8 6.5v3.2M8 11.6v.2"/></svg><p><b>Aucun projet Unreal ici.</b> Choisis un dossier qui contient des fichiers .uproject.</p></div><div class="actions"><button class="btn " ><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>Ajouter un dossier</span></button><span class="sp"></span><a class="btn primary" href="#chargement" ><span>Scanner à nouveau</span></a></div></div></div></section><section class="state" id="erreur"><div class="tb"><button aria-label="Réduire">&#8211;</button><button aria-label="Agrandir">&#9633;</button><button class="x" aria-label="Fermer">&#10005;</button></div><div style="flex:1;min-height:0;overflow:auto;display:flex;padding:8px 20px 24px"><div style="margin:auto;width:640px;max-width:100%;display:flex;flex-direction:column;gap:12px"><div class="over">Premier lancement</div><h1 style="font-size:32px">Quels dossiers scanner ?</h1><p class="muted">Le Hub y cherche les fichiers .uproject. Il les lit seulement : rien n’est écrit dans tes projets.</p><div class="pane"><div class="actions" style="min-height:40px"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5V13h12V5.5H8L6.5 3.5H2z"/></svg><code>D:\Jeux</code><span class="hint">ajouté</span><span class="sp"></span><button class="btn quiet" title="Retirer D:\Jeux de la liste" aria-label="Retirer"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div><div class="actions" style="min-height:40px"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l6.5 11.5h-13zM8 6.5v3.2M8 11.6v.2"/></svg><code>E:\Archives</code><span class="hint">introuvable</span><span class="sp"></span><button class="btn quiet" title="Retirer E:\Archives de la liste" aria-label="Retirer"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div><div class="banner bad" role="alert"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l6.5 11.5h-13zM8 6.5v3.2M8 11.6v.2"/></svg><p><b>« E:\Archives » ne peut pas être lu.</b> Vérifie que le disque est branché et que tu y as accès.</p><button class="btn " ><span>Réessayer</span></button><details><summary>Détail technique</summary><code>os error 3: E:\Archives</code> <button class="btn " ><span>Copier</span></button></details></div><div class="actions"><button class="btn " ><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>Ajouter un dossier</span></button><span class="sp"></span><a class="btn primary" href="#chargement" ><span>Scanner 1 dossier</span></a></div></div></div></section><section class="state" id="hors-ligne"><div class="tb"><button aria-label="Réduire">&#8211;</button><button aria-label="Agrandir">&#9633;</button><button class="x" aria-label="Fermer">&#10005;</button></div><div style="flex:1;min-height:0;overflow:auto;display:flex;padding:8px 20px 24px"><div style="margin:auto;width:640px;max-width:100%;display:flex;flex-direction:column;gap:12px"><div class="over">Premier lancement</div><h1 style="font-size:32px">Quels dossiers scanner ?</h1><p class="muted">Le Hub y cherche les fichiers .uproject. Il les lit seulement : rien n’est écrit dans tes projets.</p><div class="banner " role="status"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2l12 12M4.5 12h7a3 3 0 00.8-5.9M10.5 5A4 4 0 004 6.5 2.8 2.8 0 004.5 12"/></svg><p><b>Hors ligne.</b> Le scan n’a pas besoin du réseau.</p></div><div class="pane"><div class="actions" style="min-height:40px"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5V13h12V5.5H8L6.5 3.5H2z"/></svg><code>D:\Jeux</code><span class="hint">ajouté</span><span class="sp"></span><button class="btn quiet" title="Retirer D:\Jeux de la liste" aria-label="Retirer"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div><div class="actions" style="min-height:40px"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5V13h12V5.5H8L6.5 3.5H2z"/></svg><code>D:\Prototypes</code><span class="hint">ajouté</span><span class="sp"></span><button class="btn quiet" title="Retirer D:\Prototypes de la liste" aria-label="Retirer"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div><div class="actions"><button class="btn " ><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>Ajouter un dossier</span></button><span class="sp"></span><a class="btn primary" href="#chargement" ><span>Scanner 2 dossiers</span></a></div></div></div></section>
+<div class="switch"><b><a href="index.html">Index</a> États :</b><a href="#vide">Vide</a><a href="#pret">Dossiers choisis</a><a href="#chargement">Chargement / en cours</a><a href="#reussi">Action réussie</a><a href="#aucun">Aucun projet</a><a href="#erreur">Erreur</a><a href="#hors-ligne">Hors ligne</a></div>
+</body></html>
