@@ -1,0 +1,107 @@
+# Compile l'app pour Windows et Rocky Linux 10. Elle se télécharge en bas de la page de l'exécution
+# (onglet « Actions »), pendant 14 jours. Rien n'est publié.
+name: Compilation
+
+on:
+  push:
+    branches: [main]
+    paths: [".github/**", "crates/**", "tests/**", "docs/licences/**", "Cargo.toml", "Cargo.lock"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Un nouveau push remplace la compilation en cours.
+concurrency:
+  group: compilation-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows (.exe)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      # Bibliothèques de Microsoft incluses : rien à installer avant de lancer l'app.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update && rustup default stable
+        shell: bash
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilation
+        run: cargo build --release --locked -p hub-app
+      - name: Assemblage
+        shell: bash
+        run: |
+          mkdir -p ue-hub
+          cp target/release/ue-hub.exe LICENSE ue-hub/
+          cp -r docs/licences ue-hub/licences
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ue-hub-windows
+          path: ue-hub
+          if-no-files-found: error
+          retention-days: 14
+
+  # Les tests sont à part : un échec ne prive pas du programme.
+  tests-windows:
+    name: Tests sous Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update && rustup default stable
+        shell: bash
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --no-fail-fast
+
+  # Dans Rocky 10 même : un programme assemblé sur un système plus récent n'y démarrerait pas.
+  rocky:
+    name: Rocky Linux 10
+    runs-on: ubuntu-latest
+    container: rockylinux/rockylinux:10
+    timeout-minutes: 45
+    steps:
+      - &paquets
+        name: Outils
+        run: dnf install -y gcc git git-lfs tar gzip pkgconf-pkg-config
+      - uses: actions/checkout@v7
+      - &rust
+        name: Rust
+        shell: bash
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilation
+        run: cargo build --release --locked -p hub-app
+      # En archive : sans elle, GitHub retire le droit d'exécution.
+      - name: Assemblage
+        shell: bash
+        run: |
+          mkdir -p ue-hub
+          cp target/release/ue-hub LICENSE ue-hub/
+          cp -r docs/licences ue-hub/licences
+          tar -czf ue-hub-rocky10.tar.gz ue-hub
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ue-hub-rocky10
+          path: ue-hub-rocky10.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  tests-rocky:
+    name: Tests sous Rocky Linux 10
+    runs-on: ubuntu-latest
+    container: rockylinux/rockylinux:10
+    timeout-minutes: 45
+    steps:
+      - *paquets
+      - uses: actions/checkout@v7
+      - *rust
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --no-fail-fast
