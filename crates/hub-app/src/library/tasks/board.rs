@@ -159,7 +159,7 @@ fn draw(p: &Painter, rect: Rect, e: &Entry, title: std::sync::Arc<egui::Galley>,
     if !t.owner.is_empty() {
         right -= 2.0 * BADGE;
         let center = pos2(right + BADGE, y);
-        author_badge(p, center, BADGE, &t.owner);
+        author_badge(p, center, BADGE, &t.owner, "");
         if super::same_person(&t.owner, me) {
             p.circle_stroke(center, BADGE, Stroke::new(1.0, theme::ACCENT()));
         }

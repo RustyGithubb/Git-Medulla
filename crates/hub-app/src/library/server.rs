@@ -29,6 +29,11 @@ pub(super) struct Server {
 }
 
 impl Server {
+    /// État lu, s'il y a un dépôt.
+    pub fn overview(&self) -> Option<&Overview> {
+        self.state.as_ref()?.as_ref().ok()?.as_ref()
+    }
+
     pub fn checking(&self) -> bool {
         self.check.is_some()
     }

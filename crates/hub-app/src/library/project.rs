@@ -108,6 +108,10 @@ impl Library {
     pub fn project_page(&mut self, ui: &mut egui::Ui, file: &Path) -> Option<Page> {
         let ctx = ui.ctx().clone();
         self.reader = None;
+        if self.scene.as_ref().is_some_and(|s| s.file == file && s.texture.is_some()) {
+            // Ce fondu peindrait la couleur unie du fond par-dessus l'image.
+            ui.spacing_mut().scroll.fade.strength = 0.0;
+        }
         let mut branch_name = std::mem::take(self.branching.name());
         let action = super::scrolled(ui, "projet", |ui| {
             ui.spacing_mut().item_spacing.y = theme::GAP_BLOCK;
@@ -874,6 +878,7 @@ mod tests {
         let version = |message: &str, author: &str, days: u64, place| Version {
             id: message.into(),
             author: author.into(),
+            email: String::new(),
             message: message.into(),
             date: SystemTime::now() - Duration::from_secs(days * 86_400 + 60),
             place,

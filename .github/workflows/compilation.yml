@@ -57,13 +57,25 @@ jobs:
       - run: rustup update stable --no-self-update && rustup default stable
         shell: bash
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --locked --no-fail-fast
+      - &essais
+        name: Tests
+        shell: bash
+        # Les échecs sont repris en haut de la page de l'exécution.
+        run: |
+          cargo test --color never --locked --no-fail-fast 2>&1 | tee tests.log && exit 0
+          text=$(grep -aE -A8 'panicked at|^error' tests.log | tr -d '\r' | head -c 30000 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g') || true
+          echo "::error title=Tests en échec::$text"
+          exit 1
 
   # Dans Rocky 10 même : un programme assemblé sur un système plus récent n'y démarrerait pas.
   rocky:
     name: Rocky Linux 10
     runs-on: ubuntu-latest
-    container: rockylinux/rockylinux:10
+    container: &rocky10
+      image: rockylinux/rockylinux:10
+      # L'image n'en déclare pas : ajouter cargo avec GITHUB_PATH ferait perdre tous les programmes du système.
+      env:
+        PATH: /github/home/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     timeout-minutes: 45
     steps:
       - &paquets
@@ -73,9 +85,7 @@ jobs:
       - &rust
         name: Rust
         shell: bash
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
       - uses: Swatinem/rust-cache@v2
       - name: Compilation
         run: cargo build --release --locked -p hub-app -p hub-cli
@@ -97,11 +107,11 @@ jobs:
   tests-rocky:
     name: Tests sous Rocky Linux 10
     runs-on: ubuntu-latest
-    container: rockylinux/rockylinux:10
+    container: *rocky10
     timeout-minutes: 45
     steps:
       - *paquets
       - uses: actions/checkout@v7
       - *rust
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --locked --no-fail-fast
+      - *essais

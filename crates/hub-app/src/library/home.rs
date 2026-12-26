@@ -283,6 +283,12 @@ impl Library {
         let hero = if n > 1 { 2.0 * width + GAP } else { width };
         let mut asked = None;
         let mut last = "";
+        // L'image passe sous la rangée, dont la place n'est connue qu'après.
+        let mut under = ui.painter().clone();
+        // Au bord de la zone défilante, elle serait coupée net.
+        under.set_clip_rect(ui.ctx().content_rect());
+        let slot = under.add(egui::Shape::Noop);
+        let top = ui.cursor().top();
         shelf(ui, "recents", None, t!("Projets récents", "Recent projects"), |ui| {
             for (n, i) in list.iter().enumerate() {
                 let mark = date(i).map(|d| period(since(d))).unwrap_or_default();
@@ -298,6 +304,9 @@ impl Library {
                 });
             }
         });
+        // Le fondu tient dans les écarts autour de la rangée.
+        let area = Rect::from_x_y_ranges(under.clip_rect().x_range(), top - theme::GAP_BLOCK..=ui.min_rect().bottom() + theme::GAP_BLOCK);
+        under.set(slot, self.glass(ui.ctx(), self.backdrop.as_ref(), area, theme::GAP_BLOCK, 1.0));
         asked
     }
 
@@ -462,7 +471,7 @@ fn version(ui: &mut egui::Ui, width: f32, project: &str, v: &Version) -> bool {
         let radius = theme::ROW / 2.0;
         let author = v.author.trim();
         let (left, right, top) = (rect.left() + theme::GAP, rect.right() - GAP, rect.top() + theme::GAP);
-        versions::author_badge(p, pos2(left + radius, top + radius), radius, author);
+        versions::author_badge(p, pos2(left + radius, top + radius), radius, author, &v.email);
         let x = left + theme::ROW + theme::GAP;
         let (first, second) = (top + theme::ROW * 0.24, top + theme::ROW * 0.78);
         let small = FontId::proportional(theme::DETAIL);

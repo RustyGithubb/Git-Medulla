@@ -866,7 +866,7 @@ pub(super) fn version(ui: &mut egui::Ui, v: &Version) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = theme::GAP;
         let (rect, _) = ui.allocate_exact_size(vec2(theme::ICON_BIG, theme::ROW), Sense::hover());
-        versions::author_badge(ui.painter(), rect.center(), theme::ICON_BIG / 2.0, v.author.trim());
+        versions::author_badge(ui.painter(), rect.center(), theme::ICON_BIG / 2.0, v.author.trim(), &v.email);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = theme::GAP_TIGHT;
             ui.add(egui::Label::new(RichText::new(v.author.trim()).font(theme::title_font(theme::BODY))).truncate());
@@ -1062,6 +1062,7 @@ mod tests {
         let version = |message: &str, author: &str| Version {
             id: message.into(),
             author: author.into(),
+            email: String::new(),
             message: message.into(),
             date: SystemTime::now() - Duration::from_secs(90_000),
             place: Place::Server,

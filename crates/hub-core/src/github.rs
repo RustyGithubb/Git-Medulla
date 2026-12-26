@@ -1,6 +1,7 @@
 //! Compte GitHub : connexion par un code saisi dans le navigateur, jeton gardé dans le coffre du
 //! système, profil et avatar gardés à côté des réglages. Tout bloque : hors du fil de l'interface.
 
+mod faces;
 pub(crate) mod vault;
 
 use std::fs::{File, TryLockError};
@@ -11,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, paths};
+pub use faces::is_private;
 use vault::Vault;
 
 /// Identifiant public de l'OAuth App du Hub. Ce n'est pas un secret.
@@ -350,8 +352,12 @@ impl Github {
         self.forget()
     }
 
-    /// Efface le profil et l'avatar.
+    /// Efface le profil, l'avatar et les images des auteurs.
     fn forget(&self) -> Result<()> {
+        match std::fs::remove_dir_all(self.faces_dir()) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(failure(Kind::Other, format!("images des auteurs : {e}"))),
+            _ => {}
+        }
         for file in [self.avatar_file(), self.profile_file()] {
             match std::fs::remove_file(&file) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(failure(Kind::Other, format!("{} : {e}", file.display()))),
@@ -423,12 +429,20 @@ impl Github {
 
     /// Sans le jeton, et seulement depuis le serveur d'images de GitHub.
     fn avatar(&self, url: &str) -> Option<Vec<u8>> {
+        self.image(url).ok().flatten()
+    }
+
+    /// `None` : pas d'image à cette adresse. Une erreur : serveur injoignable.
+    fn image(&self, url: &str) -> Result<Option<Vec<u8>>> {
         if !url.starts_with(&self.avatars) {
-            return None;
+            return Ok(None);
         }
         let url = format!("{url}{}s=256", if url.contains('?') { '&' } else { '?' });
-        let mut answer = self.agent.get(url).call().ok().filter(|a| a.status().is_success())?;
-        answer.body_mut().with_config().limit(MAX_AVATAR).read_to_vec().ok()
+        let mut answer = self.agent.get(url).call().map_err(network)?;
+        if !answer.status().is_success() {
+            return Ok(None);
+        }
+        answer.body_mut().with_config().limit(MAX_AVATAR).read_to_vec().map(Some).map_err(network)
     }
 
     fn get(&self, path: &str, token: &str) -> Result<serde_json::Value> {

@@ -355,3 +355,46 @@ fn date_avec_un_decalage() {
     assert_eq!(date("2026-12-24T22:00:00-03:30"), date("2026-12-25T01:30:00Z"));
     assert!(["2026-12-25T14:07:31", "2026-12-25T14:07:31é01:00", "2026-12-25T"].iter().all(|t| date(t).is_none()));
 }
+
+#[test]
+fn images_des_auteurs() {
+    let author = r#"[{"sha":"a1","author":{"id":7}}]"#;
+    let f = fake(false, [(200, IMAGE.into()), (200, author.into()), (404, r#"{"message":"Not Found"}"#.into()), (200, IMAGE.into()), (404, String::new())]);
+    let project = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").current_dir(project.path()).args(args).status().unwrap().success());
+    git(&["init", "-q"]);
+    git(&["remote", "add", "origin", "https://github.com/zoe/Jeu.git"]);
+    let want = |list: &[(&str, &str)]| f.hub.faces(project.path(), &list.iter().map(|(e, v)| ((*e).into(), (*v).into())).collect::<Vec<_>>());
+    assert_eq!(want(&[("a@example.invalid", "a1")]).unwrap_err().kind, Kind::SignedOut, "sans compte, aucune demande");
+
+    signed_in(&f, 9000);
+    f.hub.keep(&Account { id: 1, login: "moi".into(), name: None }, None).unwrap();
+    // L'adresse anonyme dit le compte : une seule demande, et sans le jeton.
+    let private = "9+max@users.noreply.github.com";
+    assert!(is_private(private) && !is_private("max@users.noreply.github.com"));
+    let found = want(&[(private, "")]).unwrap();
+    assert_eq!(std::fs::read(found[0].1.as_ref().unwrap()).unwrap(), IMAGE.as_bytes());
+
+    let found = want(&[("zoe@example.invalid", "a1"), ("inconnu@example.invalid", "b2")]).unwrap();
+    assert!(found[0].1.is_some() && found[1].1.is_none());
+    // Déjà connue : plus aucune demande, même hors ligne.
+    assert_eq!(want(&[("zoe@example.invalid", "a1")]).unwrap()[0].1, found[0].1);
+
+    // Compte supprimé : les autres gardent leur image.
+    let found = want(&[("3+parti@users.noreply.github.com", ""), (private, "")]).unwrap();
+    assert!(found[0].1.is_none() && found[1].1.is_some());
+    // Plus de réponse : à redemander plus tard.
+    assert!(want(&[("4+x@users.noreply.github.com", "")]).is_err());
+
+    let seen = f.seen.lock().unwrap();
+    let lines: Vec<&str> = seen.iter().map(|r| r.line.split(' ').nth(1).unwrap()).collect();
+    assert_eq!(
+        lines,
+        ["/avatars/u/9?v=4&s=256", "/repos/zoe/Jeu/commits?sha=a1&per_page=1", "/repos/zoe/Jeu/commits?sha=b2&per_page=1", "/avatars/u/7?v=4&s=256", "/avatars/u/3?v=4&s=256"]
+    );
+    assert!(seen[0].auth.is_none() && seen[1].auth.is_some() && seen[3].auth.is_none());
+    assert!(seen.iter().all(|r| !r.line.contains("example.invalid")), "aucune adresse ne part");
+    drop(seen);
+    f.hub.disconnect().unwrap();
+    assert!(!f.hub.faces_dir().exists());
+}

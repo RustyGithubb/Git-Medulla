@@ -525,6 +525,23 @@ pub(super) fn overview(dir: &Path) -> Result<Option<Overview>> {
     Ok(Some(o))
 }
 
+/// « propriétaire/dépôt », si le serveur du projet est GitHub.
+pub(super) fn github_repository(dir: &Path) -> Result<Option<String>> {
+    let git = Git::new(dir)?;
+    let Some(name) = remote(&git)? else { return Ok(None) };
+    let address = git.run(&["remote", "get-url", "--", &name])?;
+    Ok(on_github(String::from_utf8_lossy(&address).trim()))
+}
+
+fn on_github(address: &str) -> Option<String> {
+    let path = ["https://github.com/", "git@github.com:", "ssh://git@github.com/"].iter().find_map(|p| address.strip_prefix(p))?;
+    let path = path.trim_end_matches('/');
+    let (owner, name) = path.strip_suffix(".git").unwrap_or(path).split_once('/')?;
+    // Ce texte entre dans l'adresse d'une demande.
+    let plain = |t: &str| !t.is_empty() && !t.starts_with('.') && t.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+    (plain(owner) && plain(name)).then(|| format!("{owner}/{name}"))
+}
+
 fn count(git: &Git, range: &[String]) -> Result<usize> {
     let mut args = vec!["rev-list", "--count"];
     args.extend(range.iter().map(String::as_str));
@@ -541,17 +558,17 @@ fn log(git: &Git, range: &[String], place: Place) -> Result<Vec<Version>> {
     Ok(versions(&git.run(&args)?, place))
 }
 
-const FORMAT: &str = "--format=tformat:%H%x00%an%x00%at%x00%s";
+const FORMAT: &str = "--format=tformat:%H%x00%an%x00%ae%x00%at%x00%s";
 
 fn versions(out: &[u8], place: Place) -> Vec<Version> {
     let fields: Vec<&[u8]> = out.split(|b| *b == 0).collect();
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-    let version = |[id, author, date, message]: &[&[u8]; 4]| {
+    let version = |[id, author, email, date, message]: &[&[u8]; 5]| {
         // Une date d'avant 1970 est ramenée à 1970.
         let date = text(date).parse::<i64>().map_or(0, |s| s.max(0) as u64);
-        Version { id: text(id), author: text(author), message: text(message), date: SystemTime::UNIX_EPOCH + Duration::from_secs(date), place }
+        Version { id: text(id), author: text(author), email: text(email), message: text(message), date: SystemTime::UNIX_EPOCH + Duration::from_secs(date), place }
     };
-    fields.as_chunks::<4>().0.iter().map(version).collect()
+    fields.as_chunks::<5>().0.iter().map(version).collect()
 }
 
 pub(super) fn line(git: &Git, args: &[&str]) -> Result<Option<String>> {
@@ -785,6 +802,22 @@ impl Drop for Objects {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn depot_sur_github() {
+        for a in ["https://github.com/zoe/Jeu.git", "https://github.com/zoe/Jeu", "git@github.com:zoe/Jeu.git", "ssh://git@github.com/zoe/Jeu.git/"] {
+            assert_eq!(on_github(a).as_deref(), Some("zoe/Jeu"), "{a}");
+        }
+        for a in [
+            "https://github.com.mechant.example/zoe/Jeu",
+            "https://nas.example/zoe/Jeu",
+            "https://github.com/zoe",
+            "https://github.com/zoe/../user",
+            "https://github.com/zoe/Jeu?a",
+        ] {
+            assert_eq!(on_github(a), None, "{a}");
+        }
+    }
 
     #[test]
     fn reponse_de_git_status() {

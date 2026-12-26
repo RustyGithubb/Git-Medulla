@@ -75,16 +75,16 @@ pub fn history(dir: &Path, max: usize) -> Result<History> {
 
     let limit = format!("--max-count={}", max + 1);
     // Vérifier une signature lancerait un programme que le dépôt peut choisir.
-    let mut args = vec!["log", "-z", "--date-order", "--no-show-signature", "--encoding=UTF-8", "--format=tformat:%H%x00%P%x00%an%x00%at%x00%s", &limit];
+    let mut args = vec!["log", "-z", "--date-order", "--no-show-signature", "--encoding=UTF-8", "--format=tformat:%H%x00%P%x00%an%x00%ae%x00%at%x00%s", &limit];
     args.extend(tips);
     args.push("--");
     let out = git.run(&args)?;
     let fields: Vec<String> = out.split(|b| *b == 0).map(|f| String::from_utf8_lossy(f).into_owned()).collect();
     let mut entries: Vec<Entry> = fields
-        .as_chunks::<5>()
+        .as_chunks::<6>()
         .0
         .iter()
-        .map(|[id, parents, author, date, message]| {
+        .map(|[id, parents, author, email, date, message]| {
             let place = if theirs.contains(id) {
                 Place::Server
             } else if mine.contains(id) {
@@ -95,7 +95,7 @@ pub fn history(dir: &Path, max: usize) -> Result<History> {
             // Une date d'avant 1970 est ramenée à 1970.
             let date = SystemTime::UNIX_EPOCH + Duration::from_secs(date.parse::<i64>().map_or(0, |s| s.max(0) as u64));
             Entry {
-                version: Version { id: id.clone(), author: author.clone(), message: message.clone(), date, place },
+                version: Version { id: id.clone(), author: author.clone(), email: email.clone(), message: message.clone(), date, place },
                 parents: parents.split_whitespace().map(str::to_owned).collect(),
                 names: names.remove(id).unwrap_or_default(),
             }

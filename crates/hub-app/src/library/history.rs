@@ -39,6 +39,13 @@ pub(super) struct Browser {
     opening: Option<(String, Job<Result<Content>>)>,
 }
 
+impl Browser {
+    /// Projet montré et ses versions, une fois lues.
+    pub fn versions(&self) -> Option<(&PathBuf, &vcs::History)> {
+        Some((&self.file, &self.list.as_ref()?.as_ref().ok()?.0))
+    }
+}
+
 enum Do {
     Choose(String),
     More,
@@ -421,7 +428,7 @@ fn row(ui: &mut egui::Ui, entry: Option<(&Entry, &Drawn)>, changed: usize, on: b
         Some((e, _)) => {
             let v = &e.version;
             let (author, date) = (v.author.trim(), ago(since(v.date)));
-            versions::author_badge(&p, pos2(x + theme::ICON_BIG / 2.0, y), theme::ICON_BIG / 2.0, author);
+            versions::author_badge(&p, pos2(x + theme::ICON_BIG / 2.0, y), theme::ICON_BIG / 2.0, author, &v.email);
             x += theme::ICON_BIG + theme::GAP;
             x += versions::author_name(&p, pos2(x, y), names, author, ink);
             tip = format!("{}\n{author} · {date}", v.message);
@@ -625,7 +632,7 @@ mod tests {
     fn entry(id: &str, parents: &[&str], place: Place, message: &str, author: &str) -> Entry {
         let date = SystemTime::now() - Duration::from_secs(90_000);
         Entry {
-            version: vcs::Version { id: id.into(), author: author.into(), message: message.into(), date, place },
+            version: vcs::Version { id: id.into(), author: author.into(), email: String::new(), message: message.into(), date, place },
             parents: parents.iter().map(|p| (*p).to_owned()).collect(),
             names: vec![],
         }

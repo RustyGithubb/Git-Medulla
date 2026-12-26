@@ -131,8 +131,15 @@ fn list(ui: &mut egui::Ui, o: &Overview) -> Option<String> {
     chosen
 }
 
-/// Initiale de l'auteur dans un rond.
-pub(super) fn author_badge(p: &egui::Painter, center: Pos2, radius: f32, author: &str) {
+/// Image GitHub de l'auteur dans un rond ; sinon son initiale.
+pub(super) fn author_badge(p: &egui::Painter, center: Pos2, radius: f32, author: &str, email: &str) {
+    if let Some(face) = super::faces::face(p.ctx(), email) {
+        let rect = Rect::from_center_size(center, egui::Vec2::splat(2.0 * radius));
+        let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+        p.add(egui::epaint::RectShape::filled(rect, egui::CornerRadius::same(radius.round() as u8), Color32::WHITE).with_texture(face.id(), whole));
+        p.circle_stroke(center, radius, Stroke::new(1.0, theme::CONTROL_BORDER()));
+        return;
+    }
     let initial: String = author.chars().next().into_iter().flat_map(char::to_uppercase).collect();
     // Toujours la même couleur pour la même personne ; le gris est trop proche du fond.
     let sum = author.to_lowercase().bytes().fold(0x811c_9dc5_u32, |a, b| (a ^ u32::from(b)).wrapping_mul(0x0100_0193)) >> 8;
@@ -162,7 +169,7 @@ pub(super) fn signed(ui: &mut egui::Ui, v: &Version) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = theme::GAP;
         let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(theme::ROW), Sense::hover());
-        author_badge(ui.painter(), rect.center(), theme::ROW / 2.0, v.author.trim());
+        author_badge(ui.painter(), rect.center(), theme::ROW / 2.0, v.author.trim(), &v.email);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.add(egui::Label::new(RichText::new(v.author.trim()).font(theme::title_font(theme::BODY))).truncate());
@@ -198,7 +205,7 @@ fn row(ui: &mut egui::Ui, version: Option<(&Version, &[Tag])>, text: &str, open:
     if let Some((v, tags)) = version {
         let author = v.author.trim();
         let date = ago(since(v.date));
-        author_badge(p, pos2(x + BADGE, y), BADGE, author);
+        author_badge(p, pos2(x + BADGE, y), BADGE, author, &v.email);
         x += 2.0 * BADGE + theme::GAP;
         x += author_name(p, pos2(x, y), names, author, theme::TEXT());
         let drawn = p.text(pos2(right, y), egui::Align2::RIGHT_CENTER, &date, egui::FontId::proportional(theme::DETAIL), theme::TEXT_MUTED());

@@ -18,6 +18,7 @@ mod branching;
 mod cloning;
 mod configuring;
 mod documents;
+mod faces;
 mod filing;
 mod history;
 mod home;
@@ -100,8 +101,12 @@ pub struct Library {
     home: home::Home,
     /// Image du projet ouvert.
     cover: Option<Cover>,
-    /// Image du dernier projet ouvert, sous un verre dépoli, derrière l'accueil.
+    /// Image du dernier projet ouvert, sous un verre dépoli, derrière les projets récents.
     backdrop: Option<Cover>,
+    /// Celle du projet affiché, derrière toute sa page.
+    scene: Option<Cover>,
+    /// Images des auteurs.
+    faces: faces::Faces,
     /// Grain du verre, posé dessus.
     grain: Option<egui::TextureHandle>,
     /// Projet quitté au clavier, qui reprend le focus dans la liste.
@@ -186,6 +191,8 @@ impl Library {
             home: Default::default(),
             cover: None,
             backdrop: None,
+            scene: None,
+            faces: Default::default(),
             grain: None,
             returning: None,
             docs: None,
@@ -220,10 +227,19 @@ impl Library {
             Some(docs) if docs.project == file => docs.refresh(ctx),
             docs => *docs = Some(documents::Docs::new(ctx, file)),
         }
+        let row = self.rows.iter().find(|r| r.project.file == file);
+        if let Some(row) = row
+            && self.scene.as_ref().is_none_or(|s| s.file != file)
+        {
+            // Souvent la même que sur l'accueil : déjà prête.
+            let texture = self.backdrop.as_ref().filter(|b| b.file == file && b.job.is_none()).and_then(|b| b.texture.clone());
+            let job = texture.is_none().then(|| jobs::backdrop(ctx, row.pictured()));
+            self.scene = Some(Cover { file: file.to_path_buf(), job, texture });
+        }
         if self.cover.as_ref().is_some_and(|c| c.file == file) {
             return;
         }
-        if let Some(row) = self.rows.iter().find(|r| r.project.file == file) {
+        if let Some(row) = row {
             self.cover = Some(Cover { file: file.to_path_buf(), job: Some(jobs::cover(ctx, row.pictured())), texture: None });
         }
     }
@@ -326,10 +342,10 @@ impl Library {
                 Detail::Thumbnail(file, image) => {
                     let texture = image.map(|i| ctx.load_texture(file.display().to_string(), i, egui::TextureOptions::LINEAR));
                     // Relue après une recherche : le fond suit l'image, qui a pu changer.
-                    if let Some(b) = self.backdrop.as_mut().filter(|b| b.file == file)
-                        && let Some(row) = self.rows.iter().find(|r| r.project.file == file)
-                    {
-                        b.job = Some(jobs::backdrop(ctx, row.pictured()));
+                    if let Some(row) = self.rows.iter().find(|r| r.project.file == file) {
+                        for b in [&mut self.backdrop, &mut self.scene].into_iter().flatten().filter(|b| b.file == file) {
+                            b.job = Some(jobs::backdrop(ctx, row.pictured()));
+                        }
                     }
                     self.infos.entry(file).or_default().thumbnail = texture;
                 }
@@ -356,6 +372,7 @@ impl Library {
             docs.update(ctx);
         }
         self.update_backdrop(ctx);
+        self.update_faces(ctx);
         if let Some(cover) = &mut self.cover
             && let Some(job) = &cover.job
         {
@@ -427,29 +444,37 @@ impl Library {
             let texture = self.backdrop.take().and_then(|b| b.texture);
             self.backdrop = Some(Cover { file: wanted.project.file.clone(), job: Some(jobs::backdrop(ctx, wanted)), texture });
         }
-        let Some(b) = &mut self.backdrop else { return };
-        let Some(job) = &b.job else { return };
-        match job.poll() {
-            Poll::Waiting => return,
-            Poll::Done(image) => b.texture = image.map(|i| ctx.load_texture("fond_accueil", i, egui::TextureOptions::LINEAR)),
-            Poll::Lost => {}
+        for b in [&mut self.backdrop, &mut self.scene].into_iter().flatten() {
+            let Some(job) = &b.job else { continue };
+            match job.poll() {
+                Poll::Waiting => continue,
+                Poll::Done(image) => b.texture = image.map(|i| ctx.load_texture("fond", i, egui::TextureOptions::LINEAR)),
+                Poll::Lost => {}
+            }
+            b.job = None;
         }
-        b.job = None;
+        if self.grain.is_none() && [&self.backdrop, &self.scene].into_iter().flatten().any(|b| b.texture.is_some()) {
+            self.grain = Some(ctx.load_texture("grain", crate::verre::grain(), egui::TextureOptions::NEAREST_REPEAT));
+        }
     }
 
-    /// Peint l'image du dernier projet ouvert, sur le fond de la fenêtre et sous tout le reste.
-    pub fn paint_backdrop(&mut self, painter: &egui::Painter, window: egui::Rect, corner: egui::CornerRadius, opacity: f32) {
-        let texture = self.backdrop.as_ref().and_then(|b| b.texture.as_ref());
+    /// Image sous le verre, dans `area`. Vide tant qu'elle n'est pas prête.
+    fn glass(&self, ctx: &egui::Context, cover: Option<&Cover>, area: egui::Rect, fade: f32, opacity: f32) -> egui::Shape {
+        let Some(cover) = cover else { return egui::Shape::Noop };
         // Apparaît en douceur quand l'image est prête.
-        let opacity = opacity * painter.ctx().animate_bool_with_time(egui::Id::unique("fond_accueil"), texture.is_some(), 0.45);
-        if let Some(t) = texture {
-            let uv = project::cover_uv(t.size_vec2(), window.size());
-            painter.add(crate::verre::mesh(t.id(), window, uv, f32::from(corner.sw), opacity));
-            // Un point du motif par pixel de l'écran, quelle que soit la taille de la fenêtre.
-            let grain = self.grain.get_or_insert_with(|| painter.ctx().load_texture("grain", crate::verre::grain(), egui::TextureOptions::NEAREST_REPEAT));
-            let tiles = window.size() * painter.ctx().pixels_per_point() / crate::verre::TILE as f32;
-            painter.add(crate::verre::mesh(grain.id(), window, egui::Rect::from_min_size(egui::Pos2::ZERO, tiles), f32::from(corner.sw), opacity));
-        }
+        let shown = ctx.animate_bool_with_time(egui::Id::unique(("fond", &cover.file, fade > 0.0)), cover.texture.is_some(), 0.45);
+        let (Some(t), Some(grain)) = (&cover.texture, &self.grain) else { return egui::Shape::Noop };
+        let (window, corner) = (ctx.content_rect(), f32::from(crate::titlebar::window_corner(ctx).sw));
+        // Un point du motif par pixel de l'écran, quelle que soit la taille de la fenêtre.
+        let tiles = egui::Rect::from_min_size(egui::Pos2::ZERO, area.size() * ctx.pixels_per_point() / crate::verre::TILE as f32);
+        let layers = [(t.id(), project::cover_uv(t.size_vec2(), area.size())), (grain.id(), tiles)];
+        egui::Shape::Vec(layers.map(|(id, uv)| crate::verre::mesh(id, area, uv, window, corner, fade, opacity * shown).into()).to_vec())
+    }
+
+    /// Peint l'image du projet affiché sur tout le fond de la fenêtre, sous tout le reste.
+    pub fn paint_scene(&self, painter: &egui::Painter, file: &Path, opacity: f32) {
+        let ctx = painter.ctx();
+        painter.add(self.glass(ctx, self.scene.as_ref().filter(|s| s.file == file), ctx.content_rect(), 0.0, opacity));
     }
 
     fn scan(&mut self, ctx: &egui::Context) {

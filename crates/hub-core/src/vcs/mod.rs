@@ -92,6 +92,8 @@ impl Overview {
 pub struct Version {
     pub id: String,
     pub author: String,
+    /// Son adresse, telle qu'écrite dans la version. Sert seulement à retrouver son image.
+    pub email: String,
     /// Première ligne.
     pub message: String,
     pub date: SystemTime,
@@ -117,6 +119,11 @@ pub fn status(dir: &Path) -> Result<Option<Status>> {
 /// Comme `status`, en plus complet et plus lent.
 pub fn overview(dir: &Path) -> Result<Option<Overview>> {
     if in_repo(dir) { git::overview(dir) } else { Ok(None) }
+}
+
+/// « propriétaire/dépôt », si le serveur du projet est GitHub.
+pub(crate) fn github_repository(dir: &Path) -> Result<Option<String>> {
+    if in_repo(dir) { git::github_repository(dir) } else { Ok(None) }
 }
 
 /// Vrai si `name` peut nommer un fichier sur tous les systèmes.
