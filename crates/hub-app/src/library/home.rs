@@ -288,7 +288,8 @@ impl Library {
         let list_at = ui.cursor().min;
         let room = ui.available_width();
         let mut asked = None;
-        let (width, n) = columns(ui.available_width(), COVER_W);
+        let mut right = list_at.x;
+        let (width, n) = columns(room, COVER_W);
         // Le grand format occupe deux colonnes, comme les autres étagères.
         let hero = if n > 1 { 2.0 * width + GAP } else { width };
         let mut last = "";
@@ -304,10 +305,13 @@ impl Library {
                     if let Some(a) = self.card(ui, *i, if n == 0 { hero } else { width }, n == 0, false) {
                         asked = Some((*i, a));
                     }
+                    right = right.max(ui.min_rect().right());
                 });
             }
         });
-        let place = Rect::from_min_max(list_at, pos2(list_at.x + room, ui.min_rect().bottom()));
+        // Du haut du titre, plus bas que sa ligne, au bas des cartes ; et pas plus large qu'elles.
+        let top = list_at.y + (theme::ROW - theme::SECTION) / 2.0;
+        let place = Rect::from_min_max(pos2(list_at.x, top), pos2(right.min(list_at.x + room), ui.min_rect().bottom()));
         under.set(slot, self.glass_under(ui.ctx(), place));
         asked
     }

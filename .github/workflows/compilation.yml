@@ -1,11 +1,13 @@
 # Compile l'app pour Windows et Rocky Linux 10. Elle se télécharge en bas de la page de l'exécution
-# (onglet « Actions »), pendant 14 jours. Rien n'est publié.
+# (onglet « Actions »), pendant 14 jours. Une étiquette de version (« v0.2.0 ») publie aussi le tout, si chaque
+# partie réussit : c'est là que l'app cherche ses mises à jour (crates/hub-core/src/update.rs).
 name: Compilation
 
 on:
   push:
     branches: [main]
-    paths: [".github/**", "crates/**", "plugin/**", "tests/**", "docs/licences/**", "Cargo.toml", "Cargo.lock"]
+    paths: [".github/**", "crates/**", "plugin/**", "tests/**", "docs/licences/**", "installateur/**", "Cargo.toml", "Cargo.lock"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
   workflow_dispatch:
 
 permissions:
@@ -46,6 +48,20 @@ jobs:
           path: git-medulla
           if-no-files-found: error
           retention-days: 14
+      - name: Installateur
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --yes --no-progress }
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          & $iscc "/DAppVersion=$version" installateur\GitMedulla.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: git-medulla-installateur-windows
+          path: sortie/*.exe
+          if-no-files-found: error
+          retention-days: 14
 
   # Les tests sont à part : un échec ne prive pas du programme.
   tests-windows:
@@ -57,6 +73,8 @@ jobs:
       - run: rustup update stable --no-self-update && rustup default stable
         shell: bash
       - uses: Swatinem/rust-cache@v2
+      # Git pour Windows y change les fins de ligne : les essais comparent les fichiers à l'octet près.
+      - run: git config --global core.autocrlf false
       - &essais
         name: Tests
         shell: bash
@@ -98,6 +116,7 @@ jobs:
         run: |
           mkdir -p git-medulla
           cp target/release/git-medulla target/release/hub-cli LICENSE git-medulla/
+          install -m 755 installateur/install-linux.sh git-medulla/
           cp -r docs/licences git-medulla/licences
           tar -czf git-medulla-rocky10.tar.gz git-medulla
       - uses: actions/upload-artifact@v7
@@ -118,3 +137,37 @@ jobs:
       - *rust
       - uses: Swatinem/rust-cache@v2
       - *essais
+
+  # Noms attendus par l'app : crates/hub-core/src/update.rs.
+  publication:
+    name: Publication
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, tests-windows, rocky, tests-rocky]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: recu
+      - name: Publication
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::L'étiquette $TAG ne correspond pas à la version $version de Cargo.toml."
+            exit 1
+          fi
+          mkdir publie
+          mv recu/git-medulla-windows git-medulla
+          zip -qr publie/git-medulla-x86_64-pc-windows-msvc.zip git-medulla
+          mv recu/git-medulla-rocky10/git-medulla-rocky10.tar.gz publie/git-medulla-x86_64-unknown-linux-gnu.tar.gz
+          mv recu/git-medulla-installateur-windows/*.exe publie/
+          cd publie
+          for f in *; do sha256sum "$f" > "$f.sha256"; done
+          gh release create "$TAG" --verify-tag --title "Git Medulla $version" --generate-notes ./*

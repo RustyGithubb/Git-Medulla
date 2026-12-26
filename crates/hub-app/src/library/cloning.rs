@@ -163,6 +163,10 @@ impl Cloning {
         matches!(self.stage, Stage::Form)
     }
 
+    pub fn running(&self) -> bool {
+        matches!(self.stage, Stage::Running { .. })
+    }
+
     pub fn cancel(&self) {
         if let Stage::Running { operation, .. } = &self.stage {
             operation.cancel();

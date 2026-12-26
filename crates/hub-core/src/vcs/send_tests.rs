@@ -174,10 +174,10 @@ fn ce_qui_est_prepare_ailleurs_reste_prepare() {
     let t = trio();
     write(&t.mine, "Content/Héros.uasset", "héros 2");
     git(&t.mine, &["add", "Content/Héros.uasset"]);
-    write(&t.mine, "[a]*.txt", "nom bizarre");
+    write(&t.mine, "[a]b.txt", "nom bizarre");
     write(&t.mine, "ab.txt", "pas choisi");
-    t.send(&["[a]*.txt"], "un seul").unwrap();
-    assert_eq!(git(&t.mine, &["show", "--name-only", "--format=", "HEAD"]).trim(), "[a]*.txt");
+    t.send(&["[a]b.txt"], "un seul").unwrap();
+    assert_eq!(git(&t.mine, &["show", "--name-only", "--format=", "HEAD"]).trim(), "[a]b.txt");
     let left = git(&t.mine, &["-c", "core.quotePath=false", "status", "--porcelain"]);
     assert!(left.contains("M  Content/Héros.uasset") || left.starts_with("M  Content"), "{left}");
     assert!(left.contains("?? ab.txt"), "{left}");

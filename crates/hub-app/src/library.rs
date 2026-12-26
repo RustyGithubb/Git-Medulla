@@ -469,11 +469,11 @@ impl Library {
         Some(([(t.id(), project::cover_uv(t.size_vec2(), area.size())), (grain.id(), tiles)], shown))
     }
 
-    /// Image du dernier projet ouvert sous une rangée : elle en déborde autant de chaque côté, en s'effaçant.
+    /// Image du dernier projet ouvert sous une rangée : entière derrière elle, elle s'efface autour, autant de chaque côté.
     fn glass_under(&self, ctx: &egui::Context, list: egui::Rect) -> egui::Shape {
         let area = list.expand(theme::GAP_BLOCK);
         let Some((layers, shown)) = self.glass(ctx, self.backdrop.as_ref(), area) else { return egui::Shape::Noop };
-        egui::Shape::Vec(layers.map(|(id, uv)| crate::verre::soft(id, area, uv, 2.0 * theme::GAP_BLOCK, shown).into()).to_vec())
+        egui::Shape::Vec(layers.map(|(id, uv)| crate::verre::soft(id, area, uv, theme::GAP_BLOCK, shown).into()).to_vec())
     }
 
     /// Peint l'image du projet affiché sur le fond de la fenêtre, sous tout le reste.
@@ -903,7 +903,7 @@ fn size(bytes: u64) -> String {
 }
 
 /// Temps écoulé, en gros.
-fn ago(d: Duration) -> String {
+pub fn ago(d: Duration) -> String {
     let minutes = d.as_secs() / 60;
     let (n, fr, en) = match minutes {
         0 => return t!("à l'instant", "just now").to_owned(),

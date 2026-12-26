@@ -159,6 +159,24 @@ impl Library {
         true
     }
 
+    /// Une fermeture retenue attend une opération ou une réponse.
+    pub fn leaving(&self) -> bool {
+        self.receiving.quitting || self.editing.as_ref().is_some_and(|e| e.quitting || (e.refused && e.failed)) || self.tasks_leaving()
+    }
+
+    /// Une opération change un projet, ou un clonage est en cours.
+    pub fn working(&self) -> bool {
+        let busy = |file: &PathBuf| {
+            self.receiving.running(file)
+                || self.sending.running(file)
+                || self.configuring.busy(file)
+                || self.branching.busy(file)
+                || self.plugging.busy(file)
+                || self.reserving.busy(file)
+        };
+        self.rows.iter().any(|r| busy(&r.project.file)) || self.cloning.running()
+    }
+
     /// Vrai une fois, quand la fermeture retenue peut se faire. Un échec garde le Hub ouvert, pour le montrer.
     pub fn may_quit(&mut self) -> bool {
         if !self.receiving.quitting

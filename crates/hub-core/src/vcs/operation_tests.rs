@@ -49,7 +49,8 @@ pub(in crate::vcs) fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>>
 }
 
 pub(in crate::vcs) fn wait<T>(op: &mut Operation<T>) -> Result<T, Failure> {
-    let end = Instant::now() + Duration::from_secs(20);
+    // Windows lance Git bien plus lentement, et tous les essais tournent ensemble.
+    let end = Instant::now() + Duration::from_secs(if cfg!(windows) { 120 } else { 20 });
     loop {
         if let Some(result) = op.poll() {
             return result;

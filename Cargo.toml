@@ -7,6 +7,8 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
+# Les mises à jour de l'app viennent de ses versions publiées.
+repository = "https://github.com/RustyGithubb/Git-Medulla"
 
 [profile.release]
 strip = true

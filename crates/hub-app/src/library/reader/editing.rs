@@ -55,16 +55,16 @@ pub(in crate::library) struct Editing {
     long: bool,
     error: Option<Error>,
     /// L'erreur vient de l'enregistrement : il attend un nouvel essai.
-    failed: bool,
+    pub(in crate::library) failed: bool,
     /// Fenêtre étroite : le rendu à la place du texte.
     preview: bool,
     focus: bool,
     scroll: f32,
     /// Page quittée : disparaît une fois tout enregistré.
     closed: bool,
-    quitting: bool,
+    pub(in crate::library) quitting: bool,
     /// La fermeture du Hub a échoué faute d'enregistrer.
-    refused: bool,
+    pub(in crate::library) refused: bool,
 }
 
 enum Do {

@@ -35,11 +35,18 @@ pub fn pages(ctx: &egui::Context, window: Rect, current: &Page) -> Option<Page> 
     clicked
 }
 
-/// Pilule ⚙️ ; vrai au clic.
-pub fn gear(ctx: &egui::Context, window: Rect, open: bool) -> bool {
+/// Pilule ⚙️ ; vrai au clic. `news` : une mise à jour attend, une pastille le dit.
+pub fn gear(ctx: &egui::Context, window: Rect, open: bool, news: bool) -> bool {
     let pos = Pos2::new(window.left() + SCREEN_MARGIN, window.bottom() - SCREEN_MARGIN - PILL_W);
     let mut clicked = false;
-    pill(ctx, "nav_reglages", pos, |ui| clicked = button(ui, t!("Réglages", "Settings"), open, gear_icon));
+    pill(ctx, "nav_reglages", pos, |ui| {
+        let label = if news { t!("Réglages : mise à jour disponible", "Settings: update available") } else { t!("Réglages", "Settings") };
+        let at = ui.cursor().min + vec2(BUTTON - theme::GAP_ICON, theme::GAP_ICON);
+        clicked = button(ui, label, open, gear_icon);
+        if news {
+            ui.painter().circle(at, theme::GAP / 2.0, theme::ACCENT(), Stroke::new(1.5, theme::BG()));
+        }
+    });
     clicked
 }
 

@@ -6,6 +6,7 @@ use crate::library::Library;
 use crate::matiere::{self, Matiere};
 use crate::overlay::{Panel, large_area, panel_scroll};
 use crate::prefs::{Prefs, WindowStyle};
+use crate::update::Updater;
 use crate::{icons, theme, widgets};
 
 pub struct SettingsPanel(Panel);
@@ -25,7 +26,7 @@ impl SettingsPanel {
         self.0.toggle(ctx);
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, prefs: &mut Prefs, matiere: &Matiere, library: &mut Library, error: Option<&str>) {
+    pub fn show(&mut self, ctx: &egui::Context, prefs: &mut Prefs, matiere: &Matiere, library: &mut Library, updater: &mut Updater, error: Option<&str>) {
         let mut close = false;
         self.0.show(ctx, large_area, |ui, bottom, opening| {
             close = widgets::panel_head(ui, "", t!("Réglages", "Settings"), &icons::CLOSE, t!("Fermer (Échap)", "Close (Esc)"));
@@ -33,6 +34,7 @@ impl SettingsPanel {
                 ui.label(RichText::new(e).color(theme::DANGER()));
             }
             panel_scroll(ui, bottom, opening, |ui| {
+                group(ui, t!("Mises à jour", "Updates"), |ui| updater.show(ui, library.working()));
                 group(ui, t!("Dossiers scannés", "Scanned folders"), |ui| library.dirs_settings(ui));
                 group(ui, t!("Moteurs Unreal", "Unreal engines"), |ui| library.engines_settings(ui));
                 appearance(ui, prefs, matiere);

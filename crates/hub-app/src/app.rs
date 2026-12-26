@@ -1,6 +1,7 @@
 //! Fenêtre principale : fond, page affichée, navigation, réglages.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Margin};
 use hub_core::handoff::{Listener, Request};
@@ -11,6 +12,7 @@ use crate::matiere::Matiere;
 use crate::prefs::Prefs;
 use crate::settings::SettingsPanel;
 use crate::transition::Transition;
+use crate::update::{self, Updater};
 use crate::{sidebar, theme, titlebar};
 
 #[derive(Clone, PartialEq, Debug)]
@@ -59,6 +61,9 @@ pub struct App {
     listener: Option<Listener>,
     /// Demande en attente que l'app soit libre.
     request: Option<Request>,
+    updater: Updater,
+    /// Fermeture demandée pour redémarrer, et dernière fois où elle était encore en route.
+    restart: Option<Instant>,
 }
 
 impl App {
@@ -87,6 +92,8 @@ impl App {
             account,
             listener,
             request: None,
+            updater: Updater::start(ctx),
+            restart: None,
         }
     }
 
@@ -161,6 +168,9 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.restart.is_some() {
+            update::reopen();
+        }
         self.library.stop();
         if self.save_error.is_some() {
             self.write_prefs();
@@ -175,7 +185,19 @@ impl eframe::App for App {
         titlebar::apply_system_frame(&ctx, self.prefs.system_frame);
         titlebar::set_mac_style(self.prefs.window_style == crate::prefs::WindowStyle::MacCustom);
 
+        // Lu avant : la fin d'un enregistrement ferme l'app dans la même image.
+        let leaving = self.library.leaving();
         self.library.update(&ctx, frame);
+        self.updater.update();
+        if std::mem::take(&mut self.updater.restart) {
+            self.restart = Some(Instant::now());
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if leaving || self.library.leaving() {
+            self.restart = self.restart.map(|_| Instant::now());
+        } else if self.restart.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
+            // Fermeture annulée par l'utilisateur : la prochaine sera une vraie.
+            self.restart = None;
+        }
         if ctx.input(|i| i.viewport().close_requested()) && self.library.hold_quit(&ctx) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         } else if self.library.may_quit() {
@@ -242,11 +264,11 @@ impl eframe::App for App {
             if let Some(page) = sidebar::pages(&ctx, window, &self.page) {
                 self.go(&ctx, page);
             }
-            if sidebar::gear(&ctx, window, self.settings.is_open()) {
+            if sidebar::gear(&ctx, window, self.settings.is_open(), self.updater.waiting()) {
                 self.settings.toggle(&ctx);
             }
         }
-        self.settings.show(&ctx, &mut self.prefs, &self.matiere, &mut self.library, self.save_error.as_deref());
+        self.settings.show(&ctx, &mut self.prefs, &self.matiere, &mut self.library, &mut self.updater, self.save_error.as_deref());
         self.answer(&ctx);
         if let Some(page) = self.library.show_cloning(&ctx) {
             self.go(&ctx, page);

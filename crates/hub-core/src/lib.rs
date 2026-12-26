@@ -12,6 +12,7 @@ pub mod notes;
 pub mod paths;
 pub mod projects;
 pub mod tasks;
+pub mod update;
 pub mod vcs;
 
 pub use error::{Error, Result};

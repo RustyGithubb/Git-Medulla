@@ -57,6 +57,11 @@ impl Library {
         t.edit.as_mut().is_some_and(|e| e.ask_to_leave(true))
     }
 
+    /// La fermeture attend un enregistrement ou une réponse.
+    pub(super) fn tasks_leaving(&self) -> bool {
+        self.tasks.as_ref().is_some_and(|t| t.quitting || t.edit.as_ref().is_some_and(|e| e.leaving == Some(true)))
+    }
+
     /// Tâches du projet qui s'ouvre.
     pub(super) fn enter_tasks(&mut self, ctx: &egui::Context, file: &Path) {
         if self.tasks.as_ref().is_none_or(|t| t.project != file) {

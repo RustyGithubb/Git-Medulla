@@ -29,7 +29,7 @@ pub(super) struct Edit {
     text: String,
     deleting: bool,
     /// Question posée : fermer sans enregistrer ? Vrai si c'est tout le Hub.
-    leaving: Option<bool>,
+    pub leaving: Option<bool>,
     /// Une autre personne a changé les mêmes champs.
     pub conflict: bool,
     opening: bool,

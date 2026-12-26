@@ -22,12 +22,14 @@ mod templates;
 mod theme;
 mod titlebar;
 mod transition;
+mod update;
 mod verre;
 mod widgets;
 
 const NAME: &str = "Git Medulla";
 
 fn main() -> eframe::Result<()> {
+    update::remember();
     hub_core::paths::adopt_former();
     let renderer = renderer();
     let options = eframe::NativeOptions {
@@ -52,14 +54,16 @@ fn main() -> eframe::Result<()> {
         }),
         ..Default::default()
     };
-    eframe::run_native(
+    let ended = eframe::run_native(
         NAME,
         options,
         Box::new(|cc| {
             theme::apply(&cc.egui_ctx);
             Ok(Box::new(app::App::new(&cc.egui_ctx)))
         }),
-    )
+    );
+    update::finish();
+    ended
 }
 
 /// Windows : DirectX 12 avec DirectComposition, seule chaîne qui gère la vraie transparence ;
