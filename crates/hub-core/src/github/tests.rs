@@ -64,27 +64,52 @@ fn fake(broken: bool, answers: impl IntoIterator<Item = (u16, String)>) -> Fake 
     let log = seen.clone();
     std::thread::spawn(move || {
         while let Some((status, body)) = answers.pop_front() {
-            let (stream, _) = server.accept().unwrap();
-            let mut reader = BufReader::new(stream);
-            let (mut line, mut auth, mut length) = (String::new(), None, 0);
-            reader.read_line(&mut line).unwrap();
-            loop {
-                let mut header = String::new();
-                reader.read_line(&mut header).unwrap();
-                let Some((name, value)) = header.trim().split_once(": ") else { break };
-                match name.to_lowercase().as_str() {
-                    "authorization" => auth = Some(value.to_owned()),
-                    "content-length" => length = value.parse().unwrap(),
-                    _ => {}
-                }
-            }
-            let mut content = vec![0; length];
-            reader.read_exact(&mut content).unwrap();
-            log.lock().unwrap().push(Request { line, auth, body: String::from_utf8(content).unwrap() });
-            let mut stream = reader.into_inner();
-            write!(stream, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            serve(server.accept().unwrap().0, &log, |_| (status, body));
         }
     });
+    hub(base, broken, seen)
+}
+
+/// Répond selon l'adresse demandée, dans n'importe quel ordre ; 404 si elle est inconnue.
+fn routed(answers: Vec<(&'static str, u16, String)>) -> Fake {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", server.local_addr().unwrap());
+    let (seen, site) = (Arc::new(Mutex::new(Vec::new())), base.clone());
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            serve(stream.unwrap(), &log, |line| {
+                let path = line.split(' ').nth(1).unwrap();
+                answers.iter().find(|a| a.0 == path).map_or((404, "{}".into()), |a| (a.1, a.2.replace("SITE", &site)))
+            });
+        }
+    });
+    hub(base, false, seen)
+}
+
+fn serve(stream: std::net::TcpStream, log: &Mutex<Vec<Request>>, answer: impl FnOnce(&str) -> (u16, String)) {
+    let mut reader = BufReader::new(stream);
+    let (mut line, mut auth, mut length) = (String::new(), None, 0);
+    reader.read_line(&mut line).unwrap();
+    loop {
+        let mut header = String::new();
+        reader.read_line(&mut header).unwrap();
+        let Some((name, value)) = header.trim().split_once(": ") else { break };
+        match name.to_lowercase().as_str() {
+            "authorization" => auth = Some(value.to_owned()),
+            "content-length" => length = value.parse().unwrap(),
+            _ => {}
+        }
+    }
+    let mut content = vec![0; length];
+    reader.read_exact(&mut content).unwrap();
+    let (status, body) = answer(&line);
+    log.lock().unwrap().push(Request { line, auth, body: String::from_utf8(content).unwrap() });
+    let mut stream = reader.into_inner();
+    write!(stream, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+}
+
+fn hub(base: String, broken: bool, seen: Arc<Mutex<Vec<Request>>>) -> Fake {
     let dir = tempfile::tempdir().unwrap();
     let vault = Memory { broken, ..Memory::default() };
     // Sans mandataire : ces requêtes ne doivent pas quitter la machine.
@@ -397,4 +422,96 @@ fn images_des_auteurs() {
     drop(seen);
     f.hub.disconnect().unwrap();
     assert!(!f.hub.faces_dir().exists());
+}
+
+#[test]
+fn projets_en_ligne_et_leur_image() {
+    use sha2::{Digest, Sha256};
+    let sha = |c: &str| c.repeat(40);
+    let repository = |owner: &str, name: &str, day: u32| {
+        format!(r#"{{"name":"{name}","owner":{{"login":"{owner}"}},"private":true,"pushed_at":"2026-12-{day:02}T10:00:00Z","clone_url":"https://github.com/{owner}/{name}.git"}}"#)
+    };
+    let list = [("zoe", "Jeu"), ("moi", "Ici"), ("moi", "Outil"), ("moi", "Vide"), ("moi", "Simple")].iter().enumerate().map(|(n, (o, r))| repository(o, r, 20 - n as u32));
+    let tree = |files: &[(&str, &str, u32)]| {
+        let files: Vec<_> = files.iter().map(|(path, c, size)| format!(r#"{{"path":"{path}","type":"blob","sha":"{}","size":{size}}}"#, sha(c))).collect();
+        format!(r#"{{"tree":[{}],"truncated":false}}"#, files.join(","))
+    };
+    let oid: String = Sha256::digest(IMAGE).iter().map(|b| format!("{b:02x}")).collect();
+    let blob = |repository: &str, c: &str| -> &'static str { format!("/repos/{repository}/git/blobs/{}", sha(c)).leak() };
+    let f = routed(vec![
+        ("/user/repos?sort=pushed&per_page=100&page=1", 200, format!("[{}]", list.collect::<Vec<_>>().join(","))),
+        ("/repos/zoe/Jeu/git/trees/HEAD?recursive=1", 200, tree(&[("Forêt.uproject", "1", 300), ("Content/Splash/EdSplash.bmp", "a", 130), ("Content/A.uasset", "2", 130)])),
+        ("/repos/moi/Ici/git/trees/HEAD?recursive=1", 200, tree(&[("Ici.uproject", "1", 300)])),
+        ("/repos/moi/Outil/git/trees/HEAD?recursive=1", 200, tree(&[("Cargo.toml", "1", 300)])),
+        ("/repos/moi/Vide/git/trees/HEAD?recursive=1", 409, r#"{"message":"Git Repository is empty."}"#.into()),
+        ("/repos/moi/Simple/git/trees/HEAD?recursive=1", 200, tree(&[("Simple.uproject", "1", 300), ("Simple.png", "b", 5)])),
+        (blob("zoe/Jeu", "a"), 200, format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {}\n", IMAGE.len())),
+        ("/zoe/Jeu.git/info/lfs/objects/batch", 200, r#"{"objects":[{"actions":{"download":{"href":"SITE/ailleurs/image","header":{"X-Test":"1"}}}}]}"#.into()),
+        ("/ailleurs/image", 200, IMAGE.into()),
+        (blob("moi/Simple", "b"), 200, IMAGE.into()),
+    ]);
+    let here = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").current_dir(here.path()).args(args).status().unwrap().success());
+    git(&["init", "-q"]);
+    git(&["remote", "add", "origin", "https://github.com/Moi/ici"]);
+    let online = || f.hub.online(&[here.path().to_path_buf()], &AtomicBool::new(false));
+    assert_eq!(online().unwrap_err().kind, Kind::SignedOut);
+    assert!(f.seen.lock().unwrap().is_empty(), "sans compte, aucune demande");
+
+    signed_in(&f, 9000);
+    f.hub.keep(&Account { id: 1, login: "moi".into(), name: None }, None).unwrap();
+    let found = online().unwrap();
+    assert_eq!(found.iter().map(|p| (p.name.as_str(), p.repository.name.as_str(), p.size)).collect::<Vec<_>>(), [("Forêt", "Jeu", None), ("Simple", "Simple", Some(305))]);
+    for project in &found {
+        let file = f.hub.picture(project).unwrap().unwrap();
+        assert_eq!(std::fs::read(file).unwrap(), IMAGE.as_bytes());
+    }
+    let count = |part: &str| f.seen.lock().unwrap().iter().filter(|r| r.line.contains(part)).count();
+    assert_eq!((count("/trees/"), count("/blobs/"), count("/ailleurs/")), (5, 2, 1));
+    assert!(f.seen.lock().unwrap().iter().all(|r| r.auth.is_none() == r.line.contains("/ailleurs/")), "le jeton ne va qu'à GitHub");
+
+    // Rien n'a changé : ni les fichiers ni les images ne sont redemandés, et une image orpheline est retirée.
+    let orphan = f.hub.online_dir().join("images").join("vieille");
+    std::fs::write(&orphan, "x").unwrap();
+    assert_eq!(online().unwrap(), found);
+    assert!(f.hub.picture(&found[0]).unwrap().is_some() && !orphan.exists());
+    assert_eq!((count("/trees/"), count("/blobs/")), (5, 2));
+
+    f.hub.disconnect().unwrap();
+    assert!(!f.hub.online_dir().exists());
+}
+
+#[test]
+fn projets_en_ligne_gardes_malgre_un_refus() {
+    let sha = "c".repeat(40);
+    let list =
+        |day: u32| format!(r#"[{{"name":"Jeu","owner":{{"login":"zoe"}},"private":true,"pushed_at":"2026-12-{day:02}T10:00:00Z","clone_url":"https://github.com/zoe/Jeu.git"}}]"#);
+    let tree = format!(r#"{{"tree":[{{"path":"Jeu.uproject","type":"blob","sha":"{sha}","size":3}},{{"path":"Jeu.png","type":"blob","sha":"{sha}","size":3}}]}}"#);
+    let f = fake(
+        false,
+        [
+            (200, list(1)),
+            (403, r#"{"message":"Resource protected by organization SAML enforcement."}"#.into()),
+            (200, list(1)),
+            (200, tree),
+            (404, "{}".into()),
+            // Un nouvel envoi, et GitHub limite les demandes.
+            (200, list(2)),
+            (403, r#"{"message":"You have exceeded a secondary rate limit."}"#.into()),
+            // Puis un autre refus.
+            (200, list(2)),
+            (404, "{}".into()),
+        ],
+    );
+    signed_in(&f, 9000);
+    f.hub.keep(&Account { id: 1, login: "moi".into(), name: None }, None).unwrap();
+    let online = || f.hub.online(&[], &AtomicBool::new(false));
+    assert!(online().unwrap().is_empty());
+    let found = online().unwrap();
+    assert_eq!(found.len(), 1, "un refus n'est pas retenu");
+    assert_eq!(f.hub.picture(&found[0]), Ok(None));
+    assert_eq!(f.hub.picture(&found[0]), Ok(None), "sans rien redemander");
+    assert_eq!(online().unwrap_err().kind, Kind::Offline);
+    assert_eq!(online().unwrap().len(), 1, "l'ancienne lecture sert encore");
+    assert_eq!(f.seen.lock().unwrap().len(), 9);
 }

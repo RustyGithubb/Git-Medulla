@@ -15,6 +15,7 @@ use hub_core::projects::{Project, launch};
 use hub_core::{Error, Result, vcs};
 
 mod branching;
+mod choosing;
 mod cloning;
 mod configuring;
 mod documents;
@@ -22,6 +23,9 @@ mod faces;
 mod filing;
 mod history;
 mod home;
+mod hover;
+mod more;
+mod online;
 mod plugging;
 mod postits;
 mod project;
@@ -47,8 +51,12 @@ struct Row {
 #[derive(Default)]
 struct Info {
     thumbnail: Option<egui::TextureHandle>,
+    /// La même sous un verre dépoli, pour le bas des cartes.
+    frosted: Option<egui::TextureHandle>,
     metadata: Option<Metadata>,
     git: Option<Result<Option<vcs::Status>>>,
+    /// Dépôt GitHub, « propriétaire/nom ».
+    github: Option<String>,
     versions: Vec<vcs::Version>,
     /// Le serveur a répondu depuis le lancement du Hub.
     checked: bool,
@@ -129,6 +137,10 @@ pub struct Library {
     configuring: configuring::Configuring,
     reserving: reserving::Reserving,
     plugging: plugging::Plugging,
+    choosing: choosing::Choosing,
+    more: more::More,
+    hover: hover::Hover,
+    online: online::Online,
     writing: Option<writing::Writing>,
     /// Document à renommer, ranger ou supprimer.
     filing: Option<filing::Filing>,
@@ -209,6 +221,10 @@ impl Library {
             configuring: Default::default(),
             reserving: Default::default(),
             plugging: Default::default(),
+            choosing: Default::default(),
+            more: Default::default(),
+            hover: Default::default(),
+            online: Default::default(),
             writing: None,
             filing: None,
             branching: Default::default(),
@@ -232,7 +248,7 @@ impl Library {
             && self.scene.as_ref().is_none_or(|s| s.file != file)
         {
             // Souvent la même que sur l'accueil : déjà prête.
-            let texture = self.backdrop.as_ref().filter(|b| b.file == file && b.job.is_none()).and_then(|b| b.texture.clone());
+            let texture = self.backdrop.as_ref().filter(|b| b.file == file && b.job.is_none()).and_then(|b| b.texture.clone()).or_else(|| self.hovered_scene(file));
             let job = texture.is_none().then(|| jobs::backdrop(ctx, row.pictured()));
             self.scene = Some(Cover { file: file.to_path_buf(), job, texture });
         }
@@ -251,12 +267,20 @@ impl Library {
 
     /// Panneau demandé par le plugin Unreal. Rien n'est lancé : c'est ici que l'utilisateur décide.
     pub fn show_request(&mut self, ctx: &egui::Context, request: &Request) {
-        for panel in [&mut self.browser.panel, &mut self.receiving.panel, &mut self.sending.panel, &mut self.configuring.panel, &mut self.reserving.panel, &mut self.plugging.panel]
-        {
+        for panel in [
+            &mut self.browser.panel,
+            &mut self.receiving.panel,
+            &mut self.sending.panel,
+            &mut self.configuring.panel,
+            &mut self.reserving.panel,
+            &mut self.plugging.panel,
+            &mut self.choosing.panel,
+        ] {
             if panel.is_open() {
                 panel.close(ctx);
             }
         }
+        self.close_more(ctx);
         // Ce qui était montré est à relire : le projet a pu changer dans Unreal.
         self.sending.forget();
         self.receiving.forget();
@@ -340,16 +364,20 @@ impl Library {
         for detail in self.details.iter().flat_map(Details::received) {
             match detail {
                 Detail::Thumbnail(file, image) => {
-                    let texture = image.map(|i| ctx.load_texture(file.display().to_string(), i, egui::TextureOptions::LINEAR));
+                    let load = |i| ctx.load_texture(file.display().to_string(), i, egui::TextureOptions::LINEAR);
+                    let (texture, frosted) = image.map(|i| i.map(load)).map_or((None, None), |[t, f]| (Some(t), Some(f)));
                     // Relue après une recherche : le fond suit l'image, qui a pu changer.
                     if let Some(row) = self.rows.iter().find(|r| r.project.file == file) {
                         for b in [&mut self.backdrop, &mut self.scene].into_iter().flatten().filter(|b| b.file == file) {
                             b.job = Some(jobs::backdrop(ctx, row.pictured()));
                         }
                     }
-                    self.infos.entry(file).or_default().thumbnail = texture;
+                    self.hover.scenes.retain(|s| s.file != file);
+                    let info = self.infos.entry(file).or_default();
+                    (info.thumbnail, info.frosted) = (texture, frosted);
                 }
                 Detail::Git(file, status) => self.infos.entry(file).or_default().git = Some(status),
+                Detail::Github(file, name) => self.infos.entry(file).or_default().github = name,
                 Detail::Versions(file, list) => self.infos.entry(file).or_default().versions = list,
                 Detail::Metadata(file, m) => self.infos.entry(file).or_default().metadata = Some(m),
             }
@@ -357,6 +385,7 @@ impl Library {
         self.update_branching(ctx);
         self.update_servers(ctx);
         self.update_cloning(ctx);
+        self.update_online(ctx);
         self.update_history(ctx);
         self.update_writing(ctx);
         self.update_filing(ctx);
@@ -444,7 +473,7 @@ impl Library {
             let texture = self.backdrop.take().and_then(|b| b.texture);
             self.backdrop = Some(Cover { file: wanted.project.file.clone(), job: Some(jobs::backdrop(ctx, wanted)), texture });
         }
-        for b in [&mut self.backdrop, &mut self.scene].into_iter().flatten() {
+        for b in [&mut self.backdrop, &mut self.scene].into_iter().flatten().chain(&mut self.hover.scenes) {
             let Some(job) = &b.job else { continue };
             match job.poll() {
                 Poll::Waiting => continue,
@@ -453,7 +482,7 @@ impl Library {
             }
             b.job = None;
         }
-        if self.grain.is_none() && [&self.backdrop, &self.scene].into_iter().flatten().any(|b| b.texture.is_some()) {
+        if self.grain.is_none() && [&self.backdrop, &self.scene].into_iter().flatten().chain(&self.hover.scenes).any(|b| b.texture.is_some()) {
             self.grain = Some(ctx.load_texture("grain", crate::verre::grain(), egui::TextureOptions::NEAREST_REPEAT));
         }
     }
@@ -469,10 +498,12 @@ impl Library {
         Some(([(t.id(), project::cover_uv(t.size_vec2(), area.size())), (grain.id(), tiles)], shown))
     }
 
-    /// Image du dernier projet ouvert sous une rangée : entière derrière elle, elle s'efface autour, autant de chaque côté.
+    /// Image du dernier projet ouvert sous une rangée : elle s'efface sur les côtés, et sans dépasser en haut ni en bas.
     fn glass_under(&self, ctx: &egui::Context, list: egui::Rect) -> egui::Shape {
-        let area = list.expand(theme::GAP_BLOCK);
+        let area = list.expand2(egui::vec2(theme::GAP_BLOCK, 0.0));
         let Some((layers, shown)) = self.glass(ctx, self.backdrop.as_ref(), area) else { return egui::Shape::Noop };
+        // Le projet survolé prend sa place, sur toute la page.
+        let shown = shown * (1.0 - self.hover_presence(ctx));
         egui::Shape::Vec(layers.map(|(id, uv)| crate::verre::soft(id, area, uv, theme::GAP_BLOCK, shown).into()).to_vec())
     }
 
@@ -503,6 +534,7 @@ impl Library {
         // Relus juste après : une erreur passée ne doit pas rester affichée.
         self.infos.values_mut().filter(|i| matches!(i.git, Some(Err(_)))).for_each(|i| i.git = None);
         self.rows = scan.projects.into_iter().zip(engines).map(|(project, engine)| Row { project, engine }).collect();
+        self.online.due = true;
     }
 
     /// Retrouve le moteur de chaque projet (lit le disque : pas à chaque image).
@@ -618,10 +650,25 @@ impl Library {
         files.max(self.config.launches.get(file).and_then(|s| SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(*s))))
     }
 
+    /// Une opération change le projet.
+    fn changing(&self, file: &Path) -> bool {
+        self.receiving.running(file) || self.sending.running(file) || self.configuring.busy(file) || self.branching.busy(file) || self.plugging.busy(file)
+    }
+
+    /// Raison de ne pas pouvoir ouvrir le projet dans Unreal.
+    fn unopenable(&self, i: usize) -> Option<String> {
+        let row = &self.rows[i];
+        let file = &row.project.file;
+        match row.project.problem.as_ref().or(row.engine.as_ref().err()) {
+            Some(e) => Some(e.message.clone()),
+            None if self.changing(file) => Some(t!("Opération en cours : attends la fin", "Operation in progress: wait for the end").to_owned()),
+            None => self.opening.iter().any(|(f, _)| f == file).then(|| t!("Déjà ouvert dans Unreal", "Already open in Unreal").to_owned()),
+        }
+    }
+
     fn open(&mut self, ctx: &egui::Context, i: usize) {
         let file = &self.rows[i].project.file;
-        let opened = self.opening.iter().any(|(f, _)| f == file);
-        if opened || self.receiving.running(file) || self.sending.running(file) || self.configuring.busy(file) || self.branching.busy(file) || self.plugging.busy(file) {
+        if self.opening.iter().any(|(f, _)| f == file) || self.changing(file) {
             return;
         }
         if file.parent().is_some_and(vcs::is_interrupted) {
@@ -656,7 +703,7 @@ impl Library {
 
     /// Renvoie la page du projet choisi.
     pub fn page(&mut self, ui: &mut egui::Ui) -> Option<Page> {
-        if self.backdrop.as_ref().is_some_and(|b| b.texture.is_some()) {
+        if self.backdrop.iter().chain(&self.hover.scenes).any(|b| b.texture.is_some()) {
             // Ce fondu peindrait la couleur unie du fond par-dessus l'image.
             ui.spacing_mut().scroll.fade.strength = 0.0;
         }

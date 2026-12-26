@@ -22,6 +22,8 @@ pub enum Page {
     Library,
     /// Chemin du `.uproject`.
     Project(PathBuf),
+    /// Projet du compte GitHub, absent de cette machine : adresse du dépôt.
+    Online(String),
     /// Lecteur : `.uproject` et document.
     Document {
         project: PathBuf,
@@ -37,7 +39,7 @@ impl Page {
         match self {
             Page::Login => t!("Connexion", "Sign in"),
             Page::Library => t!("Bibliothèque", "Library"),
-            Page::Project(_) => t!("Projet", "Project"),
+            Page::Project(_) | Page::Online(_) => t!("Projet", "Project"),
             Page::Document { .. } => t!("Document", "Document"),
         }
     }
@@ -104,6 +106,9 @@ impl App {
         }
         if let Page::Project(file) = &page {
             self.library.enter(ctx, file);
+        }
+        if let Page::Online(address) = &page {
+            self.library.enter_online(address);
         }
         let full = [&self.page, &page].iter().any(|p| matches!(p, Page::Document { .. } | Page::Login));
         self.transition = Some(Transition::start(ctx, page, full));
@@ -220,8 +225,15 @@ impl eframe::App for App {
         self.matiere.update(&ctx, frame, &self.prefs.matiere);
         self.matiere.peindre(&ctx, ui.painter(), window, corner, &self.prefs.matiere);
 
-        if let Page::Project(file) = &self.page {
+        let scene = match &self.page {
+            Page::Project(file) => Some(file.as_path()),
+            Page::Online(address) => Some(Path::new(address)),
+            _ => None,
+        };
+        if let Some(file) = scene {
             self.library.paint_scene(ui.painter(), window, corner, file, self.transition.as_ref().map_or(1.0, Transition::page_opacity));
+        } else if self.page == Page::Library {
+            self.library.paint_hover(ui.painter(), window, corner, self.transition.as_ref().map_or(1.0, Transition::page_opacity));
         }
 
         let left = theme::CONTENT_LEFT as i8;
@@ -244,6 +256,7 @@ impl eframe::App for App {
                 Page::Login => self.account.login_page(ui, &mut self.library).then_some(Page::Library),
                 Page::Library => self.library.page(ui),
                 Page::Project(file) => self.library.project_page(ui, file),
+                Page::Online(address) => self.library.online_page(ui, address),
                 Page::Document { project, file } => self.library.document_page(ui, project, file),
             };
             // Page en train de partir : elle ne relance rien.
@@ -285,6 +298,10 @@ impl eframe::App for App {
         self.library.show_configuring(&ctx);
         self.library.show_reserving(&ctx);
         self.library.show_plugging(&ctx);
+        self.library.show_choosing(&ctx);
+        if let Some(page) = self.library.show_more(&ctx) {
+            self.go(&ctx, page);
+        }
         if self.account.show(&ctx, &mut self.library) {
             self.go(&ctx, Page::Login);
         }
@@ -309,6 +326,7 @@ impl eframe::App for App {
             let page = match &self.page {
                 Page::Document { project, file } => self.library.leave_document(project, file, true),
                 Page::Project(file) => self.library.leave(file, true),
+                Page::Online(address) => self.library.leave(Path::new(address), true),
                 Page::Library | Page::Login => Page::Library,
             };
             self.go(&ctx, page);

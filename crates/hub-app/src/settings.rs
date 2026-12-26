@@ -36,6 +36,7 @@ impl SettingsPanel {
             panel_scroll(ui, bottom, opening, |ui| {
                 group(ui, t!("Mises à jour", "Updates"), |ui| updater.show(ui, library.working()));
                 group(ui, t!("Dossiers scannés", "Scanned folders"), |ui| library.dirs_settings(ui));
+                group(ui, "GitHub", |ui| library.online_settings(ui));
                 group(ui, t!("Moteurs Unreal", "Unreal engines"), |ui| library.engines_settings(ui));
                 appearance(ui, prefs, matiere);
             });

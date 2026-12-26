@@ -33,6 +33,8 @@ pub const MONOCHROME: Palette = Palette {
 
 /// NOUVEAU : action destructive et erreur, toujours avec une icône et un mot.
 pub const DANGER: u32 = 0xF08278; // 7,51 sur BG ; BG sur DANGER : 7,51
+pub const UNSENT: u32 = 0xE5484D; // NOUVEAU, bulle « à envoyer » : BG dessus
+pub const BEHIND: u32 = 0x9B72F2; // NOUVEAU, bulle « à récupérer » : BG dessus
 /// NOUVEAU : liseré des champs et contrôles (au moins 3:1, ce que BORDER n'atteint pas).
 pub const CONTROL_BORDER: u32 = 0x787878;
 /// NOUVEAU : texte d'un contrôle désactivé (accompagné d'une bulle qui dit pourquoi).

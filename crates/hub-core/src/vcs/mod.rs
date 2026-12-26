@@ -122,7 +122,7 @@ pub fn overview(dir: &Path) -> Result<Option<Overview>> {
 }
 
 /// « propriétaire/dépôt », si le serveur du projet est GitHub.
-pub(crate) fn github_repository(dir: &Path) -> Result<Option<String>> {
+pub fn github_repository(dir: &Path) -> Result<Option<String>> {
     if in_repo(dir) { git::github_repository(dir) } else { Ok(None) }
 }
 

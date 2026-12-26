@@ -233,6 +233,10 @@ impl Library {
                     match done {
                         Ok(done) => {
                             self.configuring.address.clear();
+                            if let Some((Host::Github, address)) = &self.configuring.created {
+                                let name = address.as_str().trim_start_matches("https://github.com/").trim_end_matches(".git");
+                                self.infos.entry(file.clone()).or_default().github = Some(name.to_owned());
+                            }
                             (self.configuring.host, self.configuring.created) = (Host::Later, None);
                             self.configuring.accepted = false;
                             Stage::Done(done, new)

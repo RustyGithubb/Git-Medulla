@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use crate::Error;
 
+pub(crate) use scan::is_ignored;
 pub use scan::{Scan, scan};
 pub use uproject::read;
 

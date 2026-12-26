@@ -144,7 +144,7 @@ fn counted(ui: &mut egui::Ui, icon: &icons::Icon, n: usize, label: &str, on: boo
 }
 
 /// Largeur d'un menu.
-const MENU: f32 = 233.0;
+pub const MENU: f32 = 233.0;
 
 /// Ligne d'un menu. `more` : précision au survol.
 pub fn item(ui: &mut egui::Ui, icon: &icons::Icon, label: &str, more: &str) -> bool {
@@ -235,26 +235,6 @@ pub fn chip(ui: &mut egui::Ui, icon: &icons::Icon, n: usize, label: &str, on: bo
 /// Bouton avec un nombre.
 pub fn count_button(ui: &mut egui::Ui, icon: &icons::Icon, n: usize, label: &str) -> egui::Response {
     counted(ui, icon, n, label, false, false)
-}
-
-/// Bouton de lancement d'une carte, à la place `rect`. `why` : la raison s'il est désactivé.
-pub fn play(ui: &egui::Ui, rect: egui::Rect, label: &str, why: Option<&str>) -> bool {
-    let enabled = why.is_none();
-    let resp = ui.interact(rect, ui.scope_id().with(label), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-    let p = ui.painter();
-    let ink = if enabled { theme::BG() } else { theme::TEXT_DISABLED() };
-    if enabled {
-        let mix = if resp.is_pointer_button_down_on() || resp.hovered() { 0.10 } else { 0.0 };
-        p.rect_filled(rect, theme::RADIUS, theme::blend(theme::ACCENT(), theme::BG(), mix));
-    } else {
-        p.rect_filled(rect, theme::RADIUS, theme::BG());
-        disabled_border(p, rect);
-    }
-    icons::paint(p, egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(theme::ICON_BIG)), &icons::PLAY, ink);
-    theme::focus_ring(p, &resp, rect, theme::RADIUS);
-    let resp = resp.on_hover_text(why.unwrap_or(label));
-    enabled && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 /// Titre d'un panneau et son bouton à droite ; vrai au clic. `over` : le projet, ou rien.

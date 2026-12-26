@@ -23,16 +23,16 @@ use crate::icons::{self, Icon};
 use crate::{theme, widgets};
 
 /// Mesures de la bande, selon la largeur de la page.
-struct Band {
+pub(super) struct Band {
     /// Hauteur de l'image.
-    image: f32,
+    pub image: f32,
     fade: f32,
     /// Récupérer et Envoyer empilés.
     exchange: Vec2,
     /// Largeur du bouton « Ouvrir ».
-    open: f32,
+    pub open: f32,
     /// Boutons sur leur propre ligne, sous l'image.
-    below: bool,
+    pub below: bool,
 }
 
 /// Autour des boutons : le même espace qu'entre la bande et le champ de recherche.
@@ -41,7 +41,7 @@ const GAP: f32 = theme::EDGE;
 const BUTTONS_GAP: f32 = theme::GAP_INSET;
 
 impl Band {
-    fn new(width: f32) -> Band {
+    pub fn new(width: f32) -> Band {
         if width < theme::NARROW_W - 2.0 * theme::EDGE {
             let inner = width - 2.0 - 2.0 * GAP;
             let height = 2.0 * theme::ROW_TALL + BUTTONS_GAP;
@@ -98,7 +98,7 @@ enum Action {
 }
 
 /// Fond posé sur l'image : `BG` à 72 %.
-fn veil_color() -> Color32 {
+pub(super) fn veil_color() -> Color32 {
     let c = theme::BG();
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 184)
 }
@@ -108,6 +108,8 @@ impl Library {
     pub fn project_page(&mut self, ui: &mut egui::Ui, file: &Path) -> Option<Page> {
         let ctx = ui.ctx().clone();
         self.reader = None;
+        self.leave_hover(&ctx);
+        self.cloning.seen(file);
         if self.scene.as_ref().is_some_and(|s| s.file == file && s.texture.is_some()) {
             // Ce fondu peindrait la couleur unie du fond par-dessus l'image.
             ui.spacing_mut().scroll.fade.strength = 0.0;
@@ -240,6 +242,14 @@ pub(super) fn engine_label(project: &hub_core::projects::Project) -> String {
     match &project.engine_association {
         Some(id) if !engines::unspecified(project) => engine_name(id),
         _ => t!(format!("{} (version non indiquée)", project.name), format!("{} (version not given)", project.name)),
+    }
+}
+
+/// La même page pour un projet en ligne : le retour demandé, au clavier ou non.
+pub(super) fn missing_page(ui: &mut egui::Ui) -> Option<bool> {
+    match missing(ui) {
+        Some(Action::Back { keyboard }) => Some(keyboard),
+        _ => None,
     }
 }
 
@@ -446,7 +456,7 @@ fn engine_choice(ui: &mut egui::Ui, rect: Rect, row: &Row, state: &State) -> Opt
 }
 
 /// Image du projet, voile et nom par-dessus.
-fn cover(ui: &egui::Ui, rect: Rect, texture: Option<&egui::TextureHandle>, name: &str, m: &Band) {
+pub(super) fn cover(ui: &egui::Ui, rect: Rect, texture: Option<&egui::TextureHandle>, name: &str, m: &Band) {
     let p = ui.painter();
     let radius = CornerRadius { nw: theme::RADIUS_BLOCK - 1, sw: if m.below { 0 } else { theme::RADIUS_BLOCK - 1 }, ne: if m.below { theme::RADIUS_BLOCK - 1 } else { 0 }, se: 0 };
     let (side, top, bottom) = TITLE_PAD;
@@ -455,7 +465,7 @@ fn cover(ui: &egui::Ui, rect: Rect, texture: Option<&egui::TextureHandle>, name:
     let veil = Rect::from_min_max(pos2(rect.left(), rect.bottom() - title.size().y - top - bottom), rect.max);
     if let Some(t) = texture {
         p.add(egui::epaint::RectShape::filled(rect, radius, Color32::WHITE).with_texture(t.id(), cover_uv(t.size_vec2(), rect.size())));
-        p.rect_filled(veil, CornerRadius { nw: 0, ..radius }, veil_color());
+        p.rect_filled(veil, CornerRadius { nw: 0, ne: 0, ..radius }, veil_color());
         let fade = Rect::from_min_max(pos2(rect.left(), (veil.top() - m.fade).max(rect.top())), pos2(rect.right(), veil.top()));
         let mut mesh = egui::Mesh::default();
         for (corner, color) in

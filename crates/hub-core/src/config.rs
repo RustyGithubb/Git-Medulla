@@ -29,6 +29,12 @@ pub struct Config {
     pub pinned: BTreeSet<PathBuf>,
     /// Projets masqués (chemin du `.uproject`).
     pub hidden: BTreeSet<PathBuf>,
+    /// Projets absents de la rangée des dernières versions (chemin du `.uproject`).
+    pub latest_hidden: BTreeSet<PathBuf>,
+    /// Cette rangée est repliée.
+    pub latest_folded: bool,
+    /// Montrer les projets du compte GitHub absents de cette machine.
+    pub online: bool,
     /// Moteurs choisis à la main : `EngineAssociation` → dossier du moteur.
     pub engines: BTreeMap<String, PathBuf>,
     /// Projets sans `EngineAssociation` : chemin du `.uproject` → dossier du moteur choisi.
@@ -65,6 +71,9 @@ impl Default for Config {
             scan_dirs: Vec::new(),
             pinned: BTreeSet::new(),
             hidden: BTreeSet::new(),
+            latest_hidden: BTreeSet::new(),
+            latest_folded: false,
+            online: true,
             engines: BTreeMap::new(),
             project_engines: BTreeMap::new(),
             other_engines: BTreeMap::new(),

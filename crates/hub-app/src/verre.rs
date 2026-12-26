@@ -3,14 +3,22 @@
 
 use eframe::egui::{self, Color32, ColorImage, Mesh, Rect, TextureId, pos2};
 
-/// Présence du verre sur le fond, la même partout.
-const STRENGTH: f32 = 0.44;
-/// Luminosité à ne pas dépasser (0 à 255) : une image blanche ne doit pas éblouir.
-const BRIGHT: f32 = 84.0;
+/// Un verre : ce qu'il laisse voir de l'image.
+struct Pane {
+    /// Présence sur la teinte de fond, de 0 à 1.
+    strength: f32,
+    /// Luminosité à ne pas dépasser (0 à 255) : une image blanche ne doit pas éblouir.
+    bright: f32,
+    /// Éclat du reflet qui le traverse, ajouté à la lumière (0 à 255).
+    sheen: f32,
+}
+
+/// Derrière une page entière : discret.
+const PAGE: Pane = Pane { strength: 0.44, bright: 84.0, sheen: 30.0 };
+/// Bas d'une vignette : il laisse passer plus de lumière. Le texte y est en `TEXT`.
+const CARD: Pane = Pane { strength: 0.82, bright: 82.0, sheen: 10.0 };
 /// Rayon du flou, en part de la largeur : les masses se devinent, le manque de détail disparaît.
 const BLUR: f32 = 0.022;
-/// Éclat du reflet qui traverse le verre, ajouté à la lumière (0 à 255).
-const SHEEN: f32 = 30.0;
 
 /// Le quart en bas à gauche est complet ; au-delà, l'image s'efface vers la teinte de fond.
 const FULL: f32 = 0.5;
@@ -82,8 +90,17 @@ pub fn soft(texture: TextureId, area: Rect, uv: Rect, fade: f32, opacity: f32) -
     mesh
 }
 
-/// À lancer hors du fil de l'interface.
+/// Verre d'une page. À lancer hors du fil de l'interface.
 pub fn glass(source: &ColorImage) -> ColorImage {
+    through(source, &PAGE)
+}
+
+/// Verre du bas d'une vignette, plus clair. À lancer hors du fil de l'interface.
+pub fn card(source: &ColorImage) -> ColorImage {
+    through(source, &CARD)
+}
+
+fn through(source: &ColorImage, pane: &Pane) -> ColorImage {
     let [w, h] = source.size;
     let raw: Vec<u8> = source.pixels.iter().flat_map(|p| [p.r(), p.g(), p.b()]).collect();
     let Some(image) = image::RgbImage::from_raw(w as u32, h as u32, raw).filter(|_| w > 1 && h > 1) else {
@@ -97,12 +114,12 @@ pub fn glass(source: &ColorImage) -> ColorImage {
         let vivid = c.map(|c| (light + (c - light) * 1.3).clamp(0.0, 255.0));
         // Clarté vue par l'œil : un vert pur compte plus que sa moyenne.
         let seen = (0.2126 * vivid[0].powi(2) + 0.7152 * vivid[1].powi(2) + 0.0722 * vivid[2].powi(2)).sqrt();
-        let gain = (BRIGHT / seen.max(1.0)).min(1.0);
-        let shine = SHEEN * sheen(x as f32 / w as f32, y as f32 / h as f32);
+        let gain = (pane.bright / seen.max(1.0)).min(1.0);
+        let shine = pane.sheen * sheen(x as f32 / w as f32, y as f32 / h as f32);
         // Peu de nuances restent sur un fond si sombre : l'arrondi varie d'un pixel à l'autre, sinon des bandes se voient.
         let chance = speck(x, y, 6);
-        let [r, g, b] = vivid.map(|c| ((c * gain + shine).clamp(0.0, 255.0) * STRENGTH + chance) as u8);
-        Color32::from_rgba_premultiplied(r, g, b, (STRENGTH * 255.0 + chance) as u8)
+        let [r, g, b] = vivid.map(|c| ((c * gain + shine).clamp(0.0, 255.0) * pane.strength + chance) as u8);
+        Color32::from_rgba_premultiplied(r, g, b, (pane.strength * 255.0 + chance) as u8)
     });
     ColorImage::new([w, h], pixels.collect())
 }
@@ -176,6 +193,20 @@ mod tests {
         for v in &m.vertices {
             let edge = (v.pos.x - 10.0).min(910.0 - v.pos.x).min(v.pos.y - 20.0).min(320.0 - v.pos.y);
             assert!(edge >= 0.0 && (edge > 0.0 || v.color.a() == 0) && (edge < 40.0 || v.color.a() == 255), "{:?}", v.pos);
+        }
+    }
+
+    #[test]
+    fn vignette_lisible_meme_sur_une_image_blanche_ou_vive() {
+        for color in [Color32::WHITE, Color32::YELLOW, Color32::GREEN, Color32::RED, Color32::BLUE, Color32::BLACK] {
+            for p in &card(&ColorImage::filled([160, 90], color)).pixels {
+                let under = luminance(theme::BG().blend(*p)) + 0.05;
+                let contrast = |ink: Color32| (luminance(ink) + 0.05) / under;
+                assert!(contrast(theme::TEXT()) >= 4.5, "{color:?} : texte {}", contrast(theme::TEXT()));
+                for ink in [theme::TEXT_MUTED(), theme::ACCENT(), theme::DANGER()] {
+                    assert!(contrast(ink) >= 3.0, "{color:?} : icône {ink:?} {}", contrast(ink));
+                }
+            }
         }
     }
 

@@ -1,9 +1,9 @@
 //! Accueil : dernières versions, projets récents, puis tous les projets, en étagères.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use eframe::egui::{self, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
+use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 use hub_core::vcs::Version;
 use hub_core::{Result, vcs};
 
@@ -17,8 +17,10 @@ use crate::{theme, widgets};
 const COVER_W: f32 = 176.0;
 const COVER_H: f32 = 256.0;
 /// Largeur visée d'une carte de version, et sa hauteur : l'auteur et la date, puis le message et le projet.
-const VERSION_W: f32 = 233.0;
-const VERSION_H: f32 = theme::ROW + 2.0 * theme::GAP;
+const VERSION_W: f32 = 210.0;
+const VERSION_H: f32 = 2.0 * theme::ROW + 2.0 * theme::GAP + theme::GAP_TIGHT;
+/// Avatar d'une dernière version.
+const AVATAR: f32 = 23.0;
 /// Bas d'une carte : nom, puis états.
 const BAND: f32 = theme::ROW_TALL;
 /// Hauteur de la ligne du titre.
@@ -26,6 +28,13 @@ const TITLE: f32 = theme::PAGE + theme::GAP;
 /// Au-delà, les projets ne sont plus vraiment récents.
 const RECENT: usize = 10;
 const LATEST: usize = 12;
+/// Durée du repli de la rangée des versions, en secondes.
+const FOLD: f32 = 0.3;
+/// Hauteur dont une carte se soulève au survol, et durée, en secondes.
+const LIFT: f32 = theme::GAP_ICON;
+const LIFT_TIME: f32 = 0.2;
+/// Bulle d'état d'une carte survolée.
+const BUBBLE: f32 = theme::ICON_BIG;
 /// Entre deux cartes, dans les deux sens.
 const GAP: f32 = theme::GAP_INSET;
 
@@ -41,28 +50,47 @@ pub(super) enum Filter {
 
 #[derive(Default)]
 pub(super) struct Home {
+    /// Carte survolée à cette image.
+    hovered: std::cell::RefCell<Option<PathBuf>>,
+    /// Place du ⋯ dont le menu est ouvert, à cette image.
+    pub anchor: std::cell::Cell<Option<Rect>>,
     pub filter: Filter,
     pub query: String,
+}
+
+/// Demandé depuis la rangée des dernières versions.
+enum Latest {
+    /// Projet et version à voir en grand.
+    Open(usize, String),
+    Fold,
+    /// Choisir ses projets.
+    Choose,
 }
 
 enum Action {
     /// Aller à la page du projet.
     Show,
-    Open,
-    Folder,
-    Pin,
-    Hide,
+    /// Le reste, dans un menu : la place du ⋯, la carte, et la souris s'il vient d'un clic droit.
+    More(Rect, egui::Id, Option<Pos2>),
 }
 
+/// Ce que montre une carte.
+#[derive(Default)]
 struct State<'a> {
-    /// Dernière activité.
-    used: Option<SystemTime>,
-    opening: bool,
+    name: &'a str,
+    signs: Vec<Sign>,
+    bubbles: Vec<Sign>,
+    /// Version, taille et date, en grand format.
+    facts: Vec<(&'static Icon, String)>,
+    /// Son image, nette puis sous un verre dépoli.
+    images: [Option<&'a egui::TextureHandle>; 2],
+    /// Carte dont le menu ⋯ est ouvert.
+    menu: Option<egui::Id>,
+    /// Elle a un menu ⋯.
+    more: bool,
     pinned: bool,
-    hidden: bool,
     /// Reprend le focus.
     returning: bool,
-    info: Option<&'a Info>,
 }
 
 impl Library {
@@ -88,21 +116,24 @@ impl Library {
         list
     }
 
-    /// Dernières versions de tous les projets, les plus récentes devant.
-    fn latest(&self) -> Vec<(usize, Version)> {
-        let mut all: Vec<(usize, Version)> = Vec::new();
-        for i in (0..self.rows.len()).filter(|&i| self.matches(i, Filter::All)) {
-            let file = &self.rows[i].project.file;
-            // La page du projet en sait plus, si elle a été ouverte.
-            let list = match self.servers.get(file).and_then(|s| s.state.as_ref()) {
-                Some(Ok(Some(o))) => &o.versions,
-                _ => match self.infos.get(file) {
-                    Some(info) => &info.versions,
-                    None => continue,
-                },
-            };
-            all.extend(list.iter().map(|v| (i, v.clone())));
+    /// Projets qui ont des versions à montrer dans la rangée.
+    pub(super) fn with_versions(&self) -> Vec<usize> {
+        (0..self.rows.len()).filter(|&i| self.matches(i, Filter::All) && !self.versions_of(i).is_empty()).collect()
+    }
+
+    fn versions_of(&self, i: usize) -> &[Version] {
+        let file = &self.rows[i].project.file;
+        // La page du projet en sait plus, si elle a été ouverte.
+        match self.servers.get(file).and_then(|s| s.state.as_ref()) {
+            Some(Ok(Some(o))) => &o.versions,
+            _ => self.infos.get(file).map_or(&[], |info| &info.versions),
         }
+    }
+
+    /// Dernières versions des projets de la rangée, les plus récentes devant.
+    pub(super) fn latest(&self, projects: &[usize]) -> Vec<(usize, Version)> {
+        let kept = projects.iter().filter(|&&i| !self.config.latest_hidden.contains(&self.rows[i].project.file));
+        let mut all: Vec<(usize, Version)> = kept.flat_map(|&i| self.versions_of(i).iter().map(move |v| (i, v.clone()))).collect();
         all.sort_by_key(|(_, v)| std::cmp::Reverse(v.date));
         all.truncate(LATEST);
         all
@@ -118,37 +149,56 @@ impl Library {
         self.header(ui);
         self.notices(ui, None);
         let shown = self.visible();
-        if shown.is_empty() {
+        let online = self.home.filter == Filter::All && !self.online_shown().is_empty();
+        if shown.is_empty() && !online {
             self.nothing(ui);
+            self.returning = None;
+            self.hover(&ctx, None);
             return None;
         }
         let mut next = None;
         let mut asked = None;
-        if self.home.filter == Filter::All && self.home.query.trim().is_empty() {
-            let latest = self.latest();
-            if !latest.is_empty() {
-                next = self.latest_versions(ui, &latest);
+        if self.home.filter == Filter::All && self.home.query.trim().is_empty() && !shown.is_empty() {
+            let projects = self.with_versions();
+            if !projects.is_empty() {
+                next = self.latest_versions(ui, &self.latest(&projects));
             }
             asked = self.recent(ui, &shown);
         }
-        asked = ui.push_id("tous", |ui| self.all(ui, &shown)).inner.or(asked);
+        if !shown.is_empty() {
+            asked = ui.push_id("tous", |ui| self.all(ui, &shown)).inner.or(asked);
+        }
+        let distant = if online { ui.push_id("en ligne", |ui| self.on_github(ui)).inner } else { None };
         self.returning = None;
-        if let Some((i, id)) = next {
-            let file = self.rows[i].project.file.clone();
-            self.open_history(&ctx, &file, id);
-            return Some(Page::Project(file));
+        let hovered = self.home.hovered.take();
+        self.hover(&ctx, hovered);
+        if let Some((address, action)) = distant {
+            match action {
+                Action::Show => return Some(Page::Online(address)),
+                Action::More(button, card, at) => self.open_more(&ctx, address.into(), button, card, at),
+            }
+        }
+        match next {
+            Some(Latest::Open(i, id)) => {
+                let file = self.rows[i].project.file.clone();
+                self.open_history(&ctx, &file, id);
+                return Some(Page::Project(file));
+            }
+            Some(Latest::Fold) => {
+                let before = self.config.clone();
+                self.config.latest_folded ^= true;
+                self.save(before);
+            }
+            Some(Latest::Choose) => self.open_choosing(&ctx),
+            None => {}
         }
         let (i, action) = asked?;
-        // La carte change de rangée ou de bouton : au clavier, elle reprend le focus.
-        if matches!(action, Action::Pin | Action::Hide) && ctx.memory(|m| m.focused().is_some()) {
-            self.returning = Some(self.rows[i].project.file.clone());
-        }
         match action {
             Action::Show => return Some(Page::Project(self.rows[i].project.file.clone())),
-            Action::Open => self.open(&ctx, i),
-            Action::Folder => self.open_folder(i),
-            Action::Pin => self.toggle(i, |c| &mut c.pinned),
-            Action::Hide => self.toggle(i, |c| &mut c.hidden),
+            Action::More(button, card, at) => {
+                let file = self.rows[i].project.file.clone();
+                self.open_more(&ctx, file, button, card, at);
+            }
         }
         None
     }
@@ -250,28 +300,75 @@ impl Library {
         }
     }
 
-    /// Encadrées, en haut de la page. Rend le projet et la version à voir en grand.
-    fn latest_versions(&self, ui: &mut egui::Ui, list: &[(usize, Version)]) -> Option<(usize, String)> {
-        let mut chosen = None;
-        let stroke = Stroke::new(1.0, theme::CONTROL_BORDER());
-        egui::Frame::new()
-            .fill(theme::SURFACE())
-            .stroke(stroke)
-            .corner_radius(theme::RADIUS_BLOCK)
-            .inner_margin(egui::Margin::symmetric(theme::GAP_INSET as i8, theme::GAP as i8))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = theme::GAP_TIGHT;
-                let (width, _) = columns(ui.available_width(), VERSION_W);
-                shelf(ui, "dernieres", Some(&icons::CLOCK), t!("Dernières versions", "Latest versions"), |ui| {
-                    for (n, (i, v)) in list.iter().enumerate() {
-                        let row = &self.rows[*i];
-                        if ui.push_id(n, |ui| version(ui, width, &row.project.name, v)).inner {
-                            chosen = Some((*i, v.id.clone()));
-                        }
+    /// La rangée des dernières versions : les cartes à gauche, ses boutons à droite.
+    fn latest_versions(&self, ui: &mut egui::Ui, list: &[(usize, Version)]) -> Option<Latest> {
+        let (mut chosen, mut asked) = (None, None);
+        let folded = self.config.latest_folded;
+        let open = ui.ctx().animate_bool_with_time_and_easing(egui::Id::unique("dernieres_ouvertes"), !folded, FOLD, egui::emath::easing::cubic_in_out);
+        let title = t!("Dernières versions", "Latest versions");
+        ui.scope(|ui| {
+            // Repliée, elle garde la hauteur d'un bouton.
+            let height = egui::lerp(theme::ROW..=VERSION_H, open);
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+            let key = ui.scope_id().with("dernieres");
+            let (before, after) = room(ui, key);
+            let button = |ui: &mut egui::Ui, column: f32, row: f32, icon, label: &str, on: bool| {
+                let at = pos2(rect.right() - theme::ROW - column * (theme::ROW + theme::GAP_ICON), rect.top() + row * (VERSION_H - theme::ROW));
+                let place = egui::UiBuilder::new().id_salt(("bouton", column as u8, row as u8)).max_rect(Rect::from_min_size(at, Vec2::splat(theme::ROW)));
+                icons::small_button(&mut ui.new_child(place), icon, label, on).clicked()
+            };
+            let (icon, label) = if folded {
+                (&icons::NEXT, t!(format!("{title} : déplier"), format!("{title}: unfold")))
+            } else {
+                (&icons::UNFOLD, t!(format!("{title} : replier"), format!("{title}: fold")))
+            };
+            if button(ui, 1.0, 0.0, icon, &label, true) {
+                asked = Some(Latest::Fold);
+            }
+            if button(ui, 0.0, 0.0, &icons::MORE, t!("Choisir les projets", "Choose the projects"), true) {
+                asked = Some(Latest::Choose);
+            }
+            let mut scroll = 0.0;
+            if !folded && open >= 1.0 && (before || after) {
+                if button(ui, 1.0, 1.0, &icons::BACK, t!("Précédents", "Previous"), before) {
+                    scroll = 1.0;
+                }
+                if button(ui, 0.0, 1.0, &icons::NEXT, t!("Suivants", "Next"), after) {
+                    scroll = -1.0;
+                }
+            }
+            let cards = rect.with_max_x(rect.right() - 2.0 * theme::ROW - theme::GAP_ICON - theme::GAP);
+            if open < 1.0 {
+                // Repliée, elle se déplie d'un clic n'importe où.
+                let side = Vec2::splat(theme::ICON_BIG);
+                let clock = Rect::from_center_size(pos2(cards.left() + side.x / 2.0, rect.top() + theme::ROW / 2.0), side);
+                icons::paint(ui.painter(), clock, &icons::CLOCK, theme::ACCENT().gamma_multiply(1.0 - open));
+                let strip = ui.interact(cards, ui.scope_id().with("repliee"), Sense::CLICK).on_hover_text(&label).on_hover_cursor(egui::CursorIcon::PointingHand);
+                if folded && strip.clicked() {
+                    asked = Some(Latest::Fold);
+                }
+            }
+            if open <= 0.0 {
+                return;
+            }
+            // Repli en cours : les cartes glissent sous le bas du cadre.
+            let (width, _) = columns(cards.width(), VERSION_W);
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cards).id_salt("cartes"));
+            child.shrink_clip_rect(rect.expand(theme::GAP_ICON));
+            child.multiply_opacity(open);
+            strip(&mut child, key, cards.width(), scroll, |ui| {
+                if list.is_empty() {
+                    ui.label(RichText::new(t!("Aucun projet choisi", "No project chosen")).color(theme::TEXT_MUTED()));
+                }
+                for (n, (i, v)) in list.iter().enumerate() {
+                    let row = &self.rows[*i];
+                    if ui.push_id(n, |ui| version(ui, width, &row.project.name, v)).inner {
+                        chosen = Some(Latest::Open(*i, v.id.clone()));
                     }
-                });
+                }
             });
-        chosen
+        });
+        chosen.or(asked)
     }
 
     /// Le dernier utilisé en grand, puis les suivants, avec un repère à chaque changement de période.
@@ -293,7 +390,7 @@ impl Library {
         // Le grand format occupe deux colonnes, comme les autres étagères.
         let hero = if n > 1 { 2.0 * width + GAP } else { width };
         let mut last = "";
-        shelf(ui, "recents", None, t!("Projets récents", "Recent projects"), |ui| {
+        shelf(ui, "recents", t!("Projets récents", "Recent projects"), |ui| {
             for (n, i) in list.iter().enumerate() {
                 let mark = date(i).map(|d| period(since(d))).unwrap_or_default();
                 let text = if mark == last { "" } else { mark };
@@ -309,9 +406,9 @@ impl Library {
                 });
             }
         });
-        // Du haut du titre, plus bas que sa ligne, au bas des cartes ; et pas plus large qu'elles.
-        let top = list_at.y + (theme::ROW - theme::SECTION) / 2.0;
-        let place = Rect::from_min_max(pos2(list_at.x, top), pos2(right.min(list_at.x + room), ui.min_rect().bottom()));
+        // Du filet de son titre à celui de l'étagère suivante, mesurés à l'écran ; et pas plus large que les cartes.
+        let line = |top: f32| top + theme::ROW / 2.0;
+        let place = Rect::from_min_max(pos2(list_at.x, line(list_at.y)), pos2(right.min(list_at.x + room), line(ui.cursor().top())));
         under.set(slot, self.glass_under(ui.ctx(), place));
         asked
     }
@@ -326,7 +423,7 @@ impl Library {
             Filter::NoGit => t!("Sans Git", "No Git"),
             Filter::Hidden => t!("Masqués", "Hidden"),
         };
-        shelf_title(ui, None, title, 0.0);
+        shelf_title(ui, title, 0.0);
         let (width, n) = columns(ui.available_width(), COVER_W);
         for line in shown.chunks(n) {
             ui.horizontal(|ui| {
@@ -340,19 +437,66 @@ impl Library {
         asked
     }
 
+    /// Projets du compte GitHub absents de cette machine. Renvoie l'adresse et l'action demandée.
+    fn on_github(&self, ui: &mut egui::Ui) -> Option<(String, Action)> {
+        let mut asked = None;
+        ui.spacing_mut().item_spacing = Vec2::splat(GAP);
+        shelf_title(ui, t!("Sur GitHub", "On GitHub"), 0.0);
+        let (width, n) = columns(ui.available_width(), COVER_W);
+        for line in self.online_shown().chunks(n) {
+            ui.horizontal(|ui| {
+                for e in line {
+                    let owner = &e.project.repository.owner;
+                    let place = t!(format!("Sur GitHub, chez {owner}"), format!("On GitHub, by {owner}"));
+                    let state = State {
+                        name: &e.project.name,
+                        signs: vec![(&icons::CLOUD, theme::TEXT_MUTED(), place)],
+                        images: e.images.as_ref().map(|[sharp, frosted]| [sharp, frosted]).map_or([None; 2], |i| i.map(Some)),
+                        menu: self.menu_card(ui.ctx()),
+                        more: true,
+                        returning: self.returning.as_deref() == Some(Path::new(e.address())),
+                        ..Default::default()
+                    };
+                    let (action, hovered, anchor) = ui.push_id(e.address(), |ui| card(ui, &state, width, false)).inner;
+                    if hovered {
+                        *self.home.hovered.borrow_mut() = Some(e.address().into());
+                    }
+                    if anchor.is_some() {
+                        self.home.anchor.set(anchor);
+                    }
+                    if let Some(a) = action {
+                        asked = Some((e.address().to_owned(), a));
+                    }
+                }
+            });
+        }
+        asked
+    }
+
     /// `focus` : c'est cette carte, et non celle des récents, qui reprend le focus.
     fn card(&self, ui: &mut egui::Ui, i: usize, width: f32, hero: bool, focus: bool) -> Option<Action> {
         let row = &self.rows[i];
         let file: &PathBuf = &row.project.file;
+        let info = self.infos.get(file);
         let state = State {
-            opening: self.opening.iter().any(|(f, _)| f == file),
-            used: self.used(file),
+            name: &row.project.name,
+            signs: signs(row, info),
+            bubbles: bubbles(info),
+            facts: if hero { facts(row, info, self.used(file)) } else { Vec::new() },
+            images: [info.and_then(|i| i.thumbnail.as_ref()), info.and_then(|i| i.frosted.as_ref())],
+            menu: self.menu_card(ui.ctx()),
+            more: true,
             pinned: self.config.pinned.contains(file),
-            hidden: self.config.hidden.contains(file),
             returning: focus && self.returning.as_ref() == Some(file),
-            info: self.infos.get(file),
         };
-        ui.push_id(file, |ui| card(ui, row, &state, width, hero)).inner
+        let (action, hovered, anchor) = ui.push_id(file, |ui| card(ui, &state, width, hero)).inner;
+        if anchor.is_some() {
+            self.home.anchor.set(anchor);
+        }
+        if hovered {
+            *self.home.hovered.borrow_mut() = Some(file.clone());
+        }
+        action
     }
 }
 
@@ -373,33 +517,56 @@ fn period(d: Duration) -> &'static str {
 }
 
 /// Titre d'une étagère et son filet, qui laisse `right` libre à droite.
-fn shelf_title(ui: &mut egui::Ui, icon: Option<&Icon>, title: &str, right: f32) {
+fn shelf_title(ui: &mut egui::Ui, title: &str, right: f32) {
     ui.horizontal(|ui| {
         ui.set_min_height(theme::ROW);
         ui.spacing_mut().item_spacing.x = theme::GAP;
-        if let Some(icon) = icon {
-            icons::show(ui, icon, theme::ICON_BIG, theme::ACCENT());
-        }
         ui.label(RichText::new(title).font(theme::title_font(theme::SECTION)));
         let end = ui.max_rect().right() - right;
-        // Encadrée, l'étagère n'a pas besoin de filet.
-        if icon.is_none() {
-            ui.painter().hline(ui.cursor().left() + theme::GAP_ICON..=end, ui.max_rect().center().y, Stroke::new(1.0, theme::TEXT().gamma_multiply(0.12)));
-        }
+        ui.painter().hline(ui.cursor().left() + theme::GAP_ICON..=end, ui.max_rect().center().y, Stroke::new(1.0, theme::TEXT().gamma_multiply(0.12)));
     });
 }
 
-/// Rangée qui défile de côté, avec ses flèches quand elle dépasse.
-fn shelf(ui: &mut egui::Ui, id: &str, icon: Option<&Icon>, title: &str, body: impl FnOnce(&mut egui::Ui)) {
+/// Reste-t-il des cartes avant et après ce que montre la rangée ?
+fn room(ui: &egui::Ui, key: egui::Id) -> (bool, bool) {
+    ui.data(|d| d.get_temp(key)).unwrap_or_default()
+}
+
+/// Rangée de cartes qui défile sur le côté. `scroll` : 1 vers la gauche, -1 vers la droite. Renvoie sa hauteur.
+fn strip(ui: &mut egui::Ui, key: egui::Id, width: f32, scroll: f32, body: impl FnOnce(&mut egui::Ui)) -> f32 {
+    // Plus large que la page de la place de l'anneau de focus, que la zone couperait.
+    const RING: f32 = 4.0;
+    let area = Rect::from_min_size(ui.cursor().min, vec2(width, ui.available_height())).expand2(vec2(RING, 0.0));
+    let mut wide = ui.new_child(egui::UiBuilder::new().max_rect(area).id_salt((key, "rangee")));
+    let out = egui::ScrollArea::horizontal().id_salt(key).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(&mut wide, |ui| {
+        if scroll != 0.0 {
+            ui.scroll_with_delta(vec2(scroll * width * theme::GOLDEN, 0.0));
+        }
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(RING as i8, 0)).show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                body(ui);
+            });
+        });
+    });
+    let at = out.state.clamped_offset().x;
+    let now = (at > 0.5, at + out.inner_rect.width() < out.content_size.x - 0.5);
+    if now != room(ui, key) {
+        ui.data_mut(|d| d.insert_temp(key, now));
+        ui.ctx().request_repaint();
+    }
+    out.content_size.y
+}
+
+/// Étagère : titre, flèches s'il y a de quoi défiler, et cartes.
+fn shelf(ui: &mut egui::Ui, id: &str, title: &str, body: impl FnOnce(&mut egui::Ui)) {
     ui.scope(|ui| {
-        // Encadrée, elle reste compacte.
-        ui.spacing_mut().item_spacing.y = if icon.is_some() { theme::GAP_TIGHT } else { GAP };
+        ui.spacing_mut().item_spacing.y = GAP;
         let key = ui.scope_id().with((id, "place"));
-        let (before, after): (bool, bool) = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+        let (before, after) = room(ui, key);
         let arrows = before || after;
-        let top = ui.cursor().min;
-        let width = ui.available_width();
-        shelf_title(ui, icon, title, if arrows { 2.0 * theme::ROW + 2.0 * theme::GAP } else { 0.0 });
+        let (top, width) = (ui.cursor().min, ui.available_width());
+        shelf_title(ui, title, if arrows { 2.0 * theme::ROW + 2.0 * theme::GAP } else { 0.0 });
         let mut scroll = 0.0;
         if arrows {
             for (n, (icon, label, room)) in [(&icons::BACK, t!("Précédents", "Previous"), before), (&icons::NEXT, t!("Suivants", "Next"), after)].into_iter().enumerate() {
@@ -410,29 +577,9 @@ fn shelf(ui: &mut egui::Ui, id: &str, icon: Option<&Icon>, title: &str, body: im
                 }
             }
         }
-        // Plus large que la page de la place de l'anneau de focus, que la zone couperait.
-        const RING: f32 = 4.0;
-        let area = Rect::from_min_size(ui.cursor().min, vec2(width, ui.available_height())).expand2(vec2(RING, 0.0));
-        let mut wide = ui.new_child(egui::UiBuilder::new().max_rect(area).id_salt((id, "rangee")));
-        let out = egui::ScrollArea::horizontal().id_salt(id).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(&mut wide, |ui| {
-            if scroll != 0.0 {
-                ui.scroll_with_delta(vec2(scroll * width * theme::GOLDEN, 0.0));
-            }
-            egui::Frame::new().inner_margin(egui::Margin::symmetric(RING as i8, 0)).show(ui, |ui| {
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = GAP;
-                    body(ui);
-                });
-            });
-        });
-        let used = Rect::from_min_size(ui.cursor().min, vec2(width, out.content_size.y));
-        ui.advance_cursor_after_rect(used);
-        let at = out.state.clamped_offset().x;
-        let room = (at > 0.5, at + out.inner_rect.width() < out.content_size.x - 0.5);
-        if room != (before, after) {
-            ui.data_mut(|d| d.insert_temp(key, room));
-            ui.ctx().request_repaint();
-        }
+        let start = ui.cursor().min;
+        let height = strip(ui, key, width, scroll, body);
+        ui.advance_cursor_after_rect(Rect::from_min_size(start, vec2(width, height)));
     });
 }
 
@@ -444,21 +591,34 @@ fn line(ui: &egui::Ui, at: egui::Pos2, text: &str, font: FontId, color: Color32,
     ui.painter().galley(at - vec2(0.0, galley.size().y / 2.0), galley, color);
 }
 
-/// Image qui remplit `rect`, ou le paysage par défaut.
-fn picture(p: &egui::Painter, rect: Rect, radius: CornerRadius, image: Option<&egui::TextureHandle>) {
+/// Logo d'Unreal, blanc sur fond transparent. Marque d'Epic Games, ici pour désigner ses projets.
+fn logo(ctx: &egui::Context) -> egui::TextureHandle {
+    let key = egui::Id::unique("logo_unreal");
+    if let Some(t) = ctx.data(|d| d.get_temp(key)) {
+        return t;
+    }
+    let image = image::load_from_memory(include_bytes!("../../assets/unreal.png")).expect("image livrée avec l'app").to_rgba8();
+    let size = [image.width() as usize, image.height() as usize];
+    let options = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
+    let texture = ctx.load_texture("logo_unreal", egui::ColorImage::from_rgba_unmultiplied(size, &image), options);
+    ctx.data_mut(|d| d.insert_temp(key, texture.clone()));
+    texture
+}
+
+/// Image qui remplit `rect`, ou le logo d'Unreal sur fond noir.
+pub(super) fn picture(p: &egui::Painter, rect: Rect, radius: CornerRadius, image: Option<&egui::TextureHandle>) {
     match image {
         Some(t) => _ = p.add(egui::epaint::RectShape::filled(rect, radius, Color32::WHITE).with_texture(t.id(), cover_uv(t.size_vec2(), rect.size()))),
         None => {
-            p.rect_filled(rect, radius, theme::SURFACE_HI());
-            let stroke = Stroke::new(1.5, theme::TEXT_FAINT());
-            let at = |x: f32, y: f32| rect.center() + vec2(x, y);
-            p.line(vec![at(-20.0, 12.0), at(-6.0, -6.0), at(3.0, 5.0), at(9.0, -1.0), at(20.0, 12.0), at(-20.0, 12.0)], stroke);
-            p.circle_stroke(at(12.0, -11.0), 3.5, stroke);
+            p.rect_filled(rect, radius, Color32::BLACK);
+            let side = (rect.size().min_elem() * (1.0 - theme::GOLDEN)).round();
+            let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            p.image(logo(p.ctx()).id(), Rect::from_center_size(rect.center(), Vec2::splat(side)), all, theme::TEXT());
         }
     }
 }
 
-const TOP: CornerRadius = CornerRadius { nw: theme::RADIUS - 1, ne: theme::RADIUS - 1, sw: 0, se: 0 };
+const TOP: CornerRadius = CornerRadius { nw: theme::RADIUS, ne: theme::RADIUS, sw: 0, se: 0 };
 
 /// Carte d'une version ; vrai au clic.
 fn version(ui: &mut egui::Ui, width: f32, project: &str, v: &Version) -> bool {
@@ -471,31 +631,28 @@ fn version(ui: &mut egui::Ui, width: f32, project: &str, v: &Version) -> bool {
     if ui.is_rect_visible(rect) {
         let on = resp.hovered() || resp.has_focus();
         let p = ui.painter();
-        p.rect_filled(rect, theme::RADIUS, theme::BG());
+        p.rect_filled(rect, theme::RADIUS, theme::SURFACE());
         p.rect_stroke(rect, theme::RADIUS, Stroke::new(1.0, if on { theme::TEXT() } else { theme::BORDER() }), StrokeKind::Inside);
         theme::focus_ring(p, &resp, rect, theme::RADIUS);
-        // La personne d'abord, en grand.
-        let radius = theme::ROW / 2.0;
+        // Barre du haut : l'avatar, le projet, la provenance et la date.
+        let bar = rect.shrink(1.0).with_max_y(rect.top() + 1.0 + AVATAR + 2.0 * theme::GAP_ICON);
         let author = v.author.trim();
-        let (left, right, top) = (rect.left() + theme::GAP, rect.right() - GAP, rect.top() + theme::GAP);
-        versions::author_badge(p, pos2(left + radius, top + radius), radius, author, &v.email);
-        let x = left + theme::ROW + theme::GAP;
-        let (first, second) = (top + theme::ROW * 0.24, top + theme::ROW * 0.78);
+        let (left, right, y) = (rect.left() + theme::GAP, rect.right() - theme::GAP, bar.center().y);
+        versions::author_badge(p, pos2(left + AVATAR / 2.0, y), AVATAR / 2.0, author, &v.email);
         let small = FontId::proportional(theme::DETAIL);
-        let mut end = p.text(pos2(right, first), egui::Align2::RIGHT_CENTER, &date, small.clone(), theme::TEXT_MUTED()).left() - theme::GAP_ICON;
+        let mut end = p.text(pos2(right, y), egui::Align2::RIGHT_CENTER, &date, small, theme::TEXT_MUTED()).left() - theme::GAP_ICON;
         // D'où elle vient, si elle n'est pas des deux côtés.
         if let Some((icon, color, _)) = versions::place(v.place) {
-            icons::paint(p, Rect::from_center_size(pos2(end - theme::ICON / 2.0, first), Vec2::splat(theme::ICON)), icon, color);
+            icons::paint(p, Rect::from_center_size(pos2(end - theme::ICON / 2.0, y), Vec2::splat(theme::ICON)), icon, color);
             end -= theme::ICON + theme::GAP_ICON;
         }
-        line(ui, pos2(x, first), author, theme::title_font(theme::BODY), theme::TEXT(), end - x);
-        // Le message garde la plus grande part.
-        let mut job = egui::text::LayoutJob::simple_singleline(project.to_owned(), small, theme::TEXT_MUTED());
-        job.wrap = egui::text::TextWrapping::truncate_at_width((right - x) * (1.0 - theme::GOLDEN));
-        let name = p.layout_job(job);
-        let end = right - name.size().x;
-        p.galley(pos2(end, second - name.size().y / 2.0), name, theme::TEXT_MUTED());
-        line(ui, pos2(x, second), &v.message, FontId::proportional(theme::BODY), theme::TEXT(), end - theme::GAP - x);
+        let x = left + AVATAR + theme::GAP;
+        line(ui, pos2(x, y), project, theme::title_font(theme::DETAIL), theme::TEXT(), end - x);
+        // Dessous, le message seul, sur toute la place à la même marge des quatre côtés. La personne est dans la bulle.
+        let place = rect.with_min_y(bar.bottom()).shrink(theme::GAP);
+        let mut job = egui::text::LayoutJob::simple(v.message.trim().to_owned(), FontId::proportional(theme::DETAIL), theme::TEXT(), place.width());
+        job.wrap.max_rows = 2;
+        p.galley(place.min, p.layout_job(job), theme::TEXT());
     }
     let mut tip = format!("{}\n{project}\n{} · {date}", v.message, v.author.trim());
     if let Some((_, _, words)) = versions::place(v.place) {
@@ -513,12 +670,12 @@ fn lines(card: Rect) -> (f32, f32) {
 type Sign = (&'static Icon, Color32, String);
 
 /// États à montrer : icône, couleur, et les mots de la bulle.
-fn signs(row: &Row, state: &State) -> Vec<Sign> {
+fn signs(row: &Row, info: Option<&Info>) -> Vec<Sign> {
     let mut list = Vec::new();
     if let Some(e) = row.project.problem.as_ref().or(row.engine.as_ref().err()) {
         list.push((&icons::WARNING, theme::DANGER(), e.message.clone()));
     }
-    let git: Option<&Result<Option<vcs::Status>>> = state.info.and_then(|i| i.git.as_ref());
+    let git: Option<&Result<Option<vcs::Status>>> = info.and_then(|i| i.git.as_ref());
     match git {
         None => {}
         Some(Err(_)) => list.push((&icons::WARNING, theme::DANGER(), t!("État Git indisponible", "Git state unavailable").to_owned())),
@@ -535,7 +692,7 @@ fn signs(row: &Row, state: &State) -> Vec<Sign> {
             }
             if !(s.incoming || s.changed || s.unsent) {
                 // « À jour » seulement si le serveur a répondu depuis le lancement.
-                let up = state.info.is_some_and(|i| i.checked) && s.compared;
+                let up = info.is_some_and(|i| i.checked) && s.compared;
                 list.push((&icons::CHECK, theme::TEXT_MUTED(), if up { t!("À jour", "Up to date") } else { t!("Aucun changement local", "No local change") }.to_owned()));
             }
         }
@@ -543,21 +700,44 @@ fn signs(row: &Row, state: &State) -> Vec<Sign> {
     list
 }
 
+/// Bulles du survol : crayon rouge, il reste à envoyer ; coche violette, il y a à récupérer ; grise, rien des deux.
+/// Une par état, avec ses mots. Vide sans Git.
+fn bubbles(info: Option<&Info>) -> Vec<Sign> {
+    let Some(Ok(Some(s))) = info.and_then(|i| i.git.as_ref()) else { return Vec::new() };
+    let mut list = Vec::new();
+    if s.changed || s.unsent {
+        let words = match (s.changed, s.unsent) {
+            (true, true) => t!("Changements et versions à envoyer", "Changes and versions to send"),
+            (true, false) => t!("Changements à envoyer", "Changes to send"),
+            _ => t!("Versions à envoyer", "Versions to send"),
+        };
+        list.push((&icons::PENCIL, theme::UNSENT(), words.to_owned()));
+    }
+    if s.incoming {
+        list.push((&icons::CHECK, theme::BEHIND(), t!("Nouveautés à récupérer", "News to get").to_owned()));
+    }
+    if list.is_empty() {
+        let up = info.is_some_and(|i| i.checked) && s.compared;
+        list.push((&icons::CHECK, theme::TEXT_FAINT(), if up { t!("À jour", "Up to date") } else { t!("Rien à envoyer", "Nothing to send") }.to_owned()));
+    }
+    list
+}
+
 /// Version du moteur, taille, date.
-fn facts(row: &Row, state: &State) -> Vec<(&'static Icon, String)> {
+pub(super) fn facts(row: &Row, info: Option<&Info>, used: Option<SystemTime>) -> Vec<(&'static Icon, String)> {
     let mut list = Vec::new();
     if let Ok(engine) = &row.engine {
         list.push((&icons::CUBE, engine.version.to_string()));
     }
-    if let Some(m) = state.info.and_then(|i| i.metadata) {
+    if let Some(m) = info.and_then(|i| i.metadata) {
         list.push((&icons::DISK, if m.partial { format!("≥ {}", size(m.size)) } else { size(m.size) }));
     }
-    list.extend(state.used.map(|d| (&icons::CLOCK, ago(since(d)))));
+    list.extend(used.map(|d| (&icons::CLOCK, ago(since(d)))));
     list
 }
 
-/// Un projet. En grand, tout est visible ; en jaquette, le détail et les boutons viennent au survol.
-fn card(ui: &mut egui::Ui, row: &Row, state: &State, width: f32, hero: bool) -> Option<Action> {
+/// Un projet : l'action demandée, vrai s'il est survolé, et la place de son ⋯ si son menu est ouvert.
+fn card(ui: &mut egui::Ui, state: &State, width: f32, hero: bool) -> (Option<Action>, bool, Option<Rect>) {
     let mut action = None;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, COVER_H), Sense::click());
     if state.returning {
@@ -567,31 +747,49 @@ fn card(ui: &mut egui::Ui, row: &Row, state: &State, width: f32, hero: bool) -> 
     if state.returning || resp.gained_focus() {
         ui.scroll_to_rect(rect.expand(4.0), None);
     }
-    if resp.clicked() {
+    // Un menu ouvert : ce clic ne fait que le fermer.
+    if resp.clicked() && !egui::Popup::is_any_open(ui.ctx()) {
         action = Some(Action::Show);
     }
-    let signs = signs(row, state);
-    let name = &row.project.name;
+    let State { signs, name, .. } = state;
     let words: Vec<&str> = signs.iter().map(|s| s.2.as_str()).collect();
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, format!("{name}, {}", words.join(", "))));
     if !ui.is_rect_visible(rect) {
-        return action;
+        return (action, false, None);
     }
 
-    let problem = row.project.problem.as_ref().or(row.engine.as_ref().err());
-    let open = t!("Ouvrir dans Unreal", "Open in Unreal");
-    let pin = if state.pinned { t!("Ne plus épingler", "Unpin") } else { t!("Épingler", "Pin") };
-    let hide = if state.hidden { t!("Réafficher", "Show again") } else { t!("Masquer", "Hide") };
-    let tools = [(&icons::PIN, pin, Action::Pin), (&icons::FOLDER, t!("Ouvrir le dossier", "Open the folder"), Action::Folder), (&icons::EYE_OFF, hide, Action::Hide)];
-    // Les boutons restent là tant que l'un d'eux a le focus.
-    let focus = ui.memory(|m| m.focused());
-    let inside = resp.has_focus() || focus.is_some_and(|f| tools.iter().map(|t| t.1).chain([open]).any(|l| ui.scope_id().with(l) == f));
+    let more = t!("Autres actions", "More actions");
+    // Elle reste levée tant que son bouton a le focus ou que son menu est ouvert.
+    let inside = resp.has_focus() || ui.memory(|m| m.focused()) == Some(ui.scope_id().with(more)) || state.menu == Some(resp.id);
     let on = inside || (ui.rect_contains_pointer(rect) && !egui::Popup::is_any_open(ui.ctx()));
+    // Survolée, elle se soulève comme une carte à jouer. Sa place, elle, ne bouge pas : la souris ne la perd pas.
+    let up = ui.ctx().animate_bool_with_time_and_easing(ui.scope_id().with("levee"), on, LIFT_TIME, egui::emath::easing::cubic_in_out);
+    let rect = rect.translate(vec2(0.0, -LIFT * up));
+    if up > 0.0 {
+        let shadow = egui::Shadow { offset: [0, 8], blur: 21, spread: 0, color: Color32::from_black_alpha((160.0 * up) as u8) };
+        // La rangée la couperait net sous la carte.
+        let clip = ui.clip_rect();
+        ui.painter().with_clip_rect(clip.with_max_y(clip.bottom() + theme::GAP_BLOCK)).add(shadow.as_shape(rect, theme::RADIUS));
+    }
 
     let p = ui.painter();
-    p.rect_filled(rect, theme::RADIUS, theme::BG());
+    p.rect_filled(rect, theme::RADIUS, theme::SURFACE());
     let image = rect.with_max_y(rect.bottom() - BAND);
-    picture(p, image.shrink2(vec2(1.0, 0.0)).with_min_y(image.top() + 1.0), TOP, state.info.and_then(|i| i.thumbnail.as_ref()));
+    match state.images {
+        [Some(sharp), Some(frosted)] => {
+            // L'image occupe toute la carte ; le bas la montre à travers un verre.
+            let part = |t: &egui::TextureHandle, area: Rect, radius: CornerRadius| {
+                let uv = cover_uv(t.size_vec2(), rect.size());
+                let at = |y: f32| uv.top() + uv.height() * (y - rect.top()) / rect.height();
+                let uv = Rect::from_min_max(pos2(uv.left(), at(area.top())), pos2(uv.right(), at(area.bottom())));
+                p.add(egui::epaint::RectShape::filled(area, radius, Color32::WHITE).with_texture(t.id(), uv));
+            };
+            let round = theme::RADIUS;
+            part(sharp, rect.with_max_y(image.bottom()), TOP);
+            part(frosted, rect.with_min_y(image.bottom()), CornerRadius { nw: 0, ne: 0, sw: round, se: round });
+        }
+        [sharp, _] => picture(p, image, TOP, sharp),
+    }
 
     // Bas de la carte, toujours lisible.
     let pad = theme::GAP;
@@ -612,76 +810,40 @@ fn card(ui: &mut egui::Ui, row: &Row, state: &State, width: f32, hero: bool) -> 
     if hero {
         // De droite à gauche ; ce qui ne tient pas n'est pas montré.
         let mut right = rect.right() - pad;
-        for (icon, text) in facts(row, state).into_iter().rev() {
-            let text = ui.painter().layout_no_wrap(text, FontId::proportional(theme::DETAIL), theme::TEXT_MUTED());
+        for (icon, text) in state.facts.iter().rev() {
+            let text = ui.painter().layout_no_wrap(text.clone(), FontId::proportional(theme::DETAIL), theme::TEXT());
             let left = right - text.size().x - theme::GAP_ICON - theme::ICON;
             if left < x {
                 break;
             }
-            icons::paint(ui.painter(), Rect::from_center_size(pos2(left + theme::ICON / 2.0, two), Vec2::splat(theme::ICON)), icon, theme::TEXT_FAINT());
-            ui.painter().galley(pos2(right - text.size().x, two - text.size().y / 2.0), text, theme::TEXT_MUTED());
+            icons::paint(ui.painter(), Rect::from_center_size(pos2(left + theme::ICON / 2.0, two), Vec2::splat(theme::ICON)), icon, theme::TEXT_MUTED());
+            ui.painter().galley(pos2(right - text.size().x, two - text.size().y / 2.0), text, theme::TEXT());
             right = left - theme::GAP;
         }
-    } else if on {
-        let c = theme::BG();
-        ui.painter().rect_filled(image.shrink2(vec2(1.0, 0.0)).with_min_y(image.top() + 1.0), TOP, Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 225));
-        let words = signs.iter().map(|(icon, color, words)| (*icon, *color, words.clone()));
-        let facts = facts(row, state).into_iter().map(|(icon, text)| (icon, theme::TEXT_MUTED(), text));
-        let floor = image.bottom() - pad - 2.0 * theme::ROW - 2.0 * theme::GAP - theme::GAP_ICON;
-        let mut y = image.top() + pad + theme::ICON / 2.0;
-        for (icon, color, text) in facts.chain(words) {
-            if y > floor {
-                break;
-            }
-            let left = rect.left() + pad;
-            icons::paint(ui.painter(), Rect::from_center_size(pos2(left + theme::ICON / 2.0, y), Vec2::splat(theme::ICON)), icon, color);
-            let x = left + theme::ICON + theme::GAP_ICON;
-            line(ui, pos2(x, y), &text, FontId::proportional(theme::DETAIL), color, rect.right() - pad - x);
-            y += theme::ICON + theme::GAP_ICON;
+    }
+    let dots = Rect::from_min_size(pos2(rect.right() - pad - theme::ROW, image.top() + pad), Vec2::splat(theme::ROW));
+    let whole = ui.opacity();
+    ui.multiply_opacity(up);
+    if up > 0.0 {
+        let mut at = Rect::from_min_size(pos2(rect.left() + pad, image.bottom() - pad - BUBBLE), Vec2::splat(BUBBLE));
+        for (n, (icon, color, tip)) in state.bubbles.iter().enumerate() {
+            let p = ui.painter();
+            p.circle(at.center(), BUBBLE / 2.0, *color, Stroke::new(2.0, theme::BG()));
+            icons::paint(p, Rect::from_center_size(at.center(), Vec2::splat(theme::ICON)), icon, theme::BG());
+            ui.interact(at, ui.scope_id().with(("bulle", n)), Sense::hover()).on_hover_text(tip);
+            at = at.translate(vec2(BUBBLE + theme::GAP_ICON, 0.0));
+        }
+        if state.more && icons::button(ui, dots, &icons::MORE, more, theme::SURFACE_HI()).clicked() {
+            action = Some(Action::More(dots, resp.id, None));
         }
     }
-
-    // Le gros bouton : toujours là en grand format, au survol sur une jaquette.
-    let row_top = image.bottom() - pad - theme::ROW;
-    let play = if hero {
-        Rect::from_min_size(image.min + Vec2::splat(pad), Vec2::splat(theme::ROW_TALL))
-    } else {
-        Rect::from_min_max(pos2(rect.left() + pad, row_top - theme::GAP - theme::ROW), pos2(rect.right() - pad, row_top - theme::GAP))
-    };
-    if hero {
-        // Détaché de l'image, claire ou sombre.
-        ui.painter().rect_filled(play.expand(2.0), theme::RADIUS + 2, theme::BG());
+    if state.more && resp.secondary_clicked() {
+        action = Some(Action::More(dots, resp.id, resp.interact_pointer_pos()));
     }
-    if hero || on {
-        let why = match problem {
-            Some(e) => Some(e.message.as_str()),
-            None => state.opening.then_some(t!("Déjà ouvert dans Unreal", "Already open in Unreal")),
-        };
-        if widgets::play(ui, play, open, why) {
-            action = Some(Action::Open);
-        }
-    }
-    if on {
-        let side = theme::ROW;
-        let n = tools.len() as f32;
-        // En grand, à droite de l'image ; sinon sous le gros bouton, réparties sur sa largeur.
-        let (start, step, y) = if hero {
-            (rect.right() - pad - n * side - (n - 1.0) * theme::GAP, side + theme::GAP, image.top() + pad)
-        } else {
-            (play.left(), (play.width() - side) / (n - 1.0), row_top)
-        };
-        for (k, (icon, label, a)) in tools.into_iter().enumerate() {
-            let at = Rect::from_min_size(pos2(start + k as f32 * step, y), Vec2::splat(side));
-            if icons::button(ui, at, icon, label, theme::SURFACE_HI()).clicked() {
-                action = Some(a);
-            }
-        }
-    }
-    let border = if on { theme::TEXT_MUTED() } else { theme::BORDER() };
-    ui.painter().rect_stroke(rect, theme::RADIUS, Stroke::new(1.0, border), StrokeKind::Inside);
+    ui.set_opacity(whole);
     theme::focus_ring(ui.painter(), &resp, rect, theme::RADIUS);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    action
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    (action, on, (state.menu == Some(resp.id)).then_some(dots))
 }
 
 #[cfg(test)]
@@ -696,6 +858,23 @@ mod tests {
             assert!(used <= width && width - used < n as f32 + 1.0, "{width} : {n} × {w}");
         }
         assert_eq!(columns(565.0, COVER_W).1, 3);
+    }
+
+    #[test]
+    fn une_bulle_par_etat() {
+        let colors = |changed: bool, unsent: bool, incoming: bool| {
+            let status = vcs::Status { changed, unsent, incoming, ..Default::default() };
+            let info = Info { git: Some(Ok(Some(status))), ..Default::default() };
+            bubbles(Some(&info)).into_iter().map(|(_, c, _)| c).collect::<Vec<_>>()
+        };
+        let (red, violet, gray) = (theme::UNSENT(), theme::BEHIND(), theme::TEXT_FAINT());
+        assert_eq!(colors(true, false, false), [red]);
+        assert_eq!(colors(false, true, false), [red]);
+        assert_eq!(colors(false, false, true), [violet]);
+        assert_eq!(colors(true, true, true), [red, violet]);
+        assert_eq!(colors(false, false, false), [gray]);
+        let info = Info { git: Some(Ok(None)), ..Default::default() };
+        assert!(bubbles(Some(&info)).is_empty(), "sans Git");
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! système, profil et avatar gardés à côté des réglages. Tout bloque : hors du fil de l'interface.
 
 mod faces;
+mod online;
 pub(crate) mod vault;
 
 use std::fs::{File, TryLockError};
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, paths};
 pub use faces::is_private;
+pub use online::Online;
 use vault::Vault;
 
 /// Identifiant public de l'OAuth App du Hub. Ce n'est pas un secret.
@@ -352,11 +354,13 @@ impl Github {
         self.forget()
     }
 
-    /// Efface le profil, l'avatar et les images des auteurs.
+    /// Efface le profil, l'avatar, les images des auteurs et les projets en ligne.
     fn forget(&self) -> Result<()> {
-        match std::fs::remove_dir_all(self.faces_dir()) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(failure(Kind::Other, format!("images des auteurs : {e}"))),
-            _ => {}
+        for dir in [self.faces_dir(), self.online_dir()] {
+            match std::fs::remove_dir_all(&dir) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(failure(Kind::Other, format!("{} : {e}", dir.display()))),
+                _ => {}
+            }
         }
         for file in [self.avatar_file(), self.profile_file()] {
             match std::fs::remove_file(&file) {

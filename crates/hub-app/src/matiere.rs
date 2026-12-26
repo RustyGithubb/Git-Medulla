@@ -747,6 +747,17 @@ pub fn apercu_fenetre(p: &egui::Painter, encart: Rect, mac: bool) {
     }
 }
 
+/// Dessin d'un interrupteur, son bord droit au point `droite`. `t` : de 0 (éteint) à 1 (allumé).
+pub fn bascule(p: &egui::Painter, droite: egui::Pos2, t: f32, accent: Color32, actif: bool) {
+    use crate::theme;
+    let bouton = Rect::from_center_size(droite - egui::vec2(17.0, 0.0), egui::vec2(34.0, 21.0));
+    let estompe = |c: Color32| if actif { c } else { c.gamma_multiply(0.5) };
+    let melange = |a: Color32, b: Color32| Color32::from_rgb(lerp_u8(a.r(), b.r(), t), lerp_u8(a.g(), b.g(), t), lerp_u8(a.b(), b.b(), t));
+    p.rect_filled(bouton, CornerRadius::same(10), estompe(melange(theme::BORDER(), accent)));
+    let x = bouton.left() + 10.5 + (bouton.width() - 21.0) * t;
+    p.circle_filled(egui::pos2(x, bouton.center().y), 8.0, estompe(melange(theme::TEXT_MUTED(), theme::BG())));
+}
+
 /// Réglage oui / non encadré : bloc de couleur `SURFACE_HI` avec liseré, titre et explication à gauche,
 /// interrupteur à droite (accent quand il est activé). Tout le bloc est cliquable. Inactif (`actif`
 /// faux) : estompé, sans effet.
@@ -783,13 +794,8 @@ pub fn interrupteur(ui: &mut egui::Ui, on: &mut bool, titre: &str, aide: &str, a
 
     // Interrupteur, calé à droite et centré verticalement dans le bloc.
     let t = ui.ctx().animate_bool_responsive(resp.id, *on);
-    let bouton = Rect::from_center_size(egui::pos2(zone.right() - theme::GAP_INSET - 17.0, zone.center().y), egui::vec2(34.0, 21.0));
     let p = ui.painter();
-    let estompe = |c: Color32| if actif { c } else { c.gamma_multiply(0.5) };
-    let melange = |a: Color32, b: Color32| Color32::from_rgb(lerp_u8(a.r(), b.r(), t), lerp_u8(a.g(), b.g(), t), lerp_u8(a.b(), b.b(), t));
-    p.rect_filled(bouton, CornerRadius::same(10), estompe(melange(theme::BORDER(), accent)));
-    let x = bouton.left() + 10.5 + (bouton.width() - 21.0) * t;
-    p.circle_filled(egui::pos2(x, bouton.center().y), 8.0, estompe(melange(theme::TEXT_MUTED(), theme::BG())));
+    bascule(p, egui::pos2(zone.right() - theme::GAP_INSET, zone.center().y), t, accent, actif);
     if resp.hovered() && actif {
         p.rect_stroke(zone, CornerRadius::same(theme::RADIUS_BLOCK), egui::Stroke::new(1.0, theme::TEXT_MUTED()), egui::StrokeKind::Inside);
     }

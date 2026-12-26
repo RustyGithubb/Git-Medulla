@@ -127,10 +127,12 @@ impl Pictured {
 
 /// Informations lues projet par projet, au fil de l'eau.
 pub enum Detail {
-    /// `None` : aucune image lisible.
-    Thumbnail(PathBuf, Option<egui::ColorImage>),
+    /// L'image, et la même sous un verre dépoli. `None` : aucune image lisible.
+    Thumbnail(PathBuf, Option<[egui::ColorImage; 2]>),
     /// `Ok(None)` : pas de dépôt Git.
     Git(PathBuf, Result<Option<vcs::Status>>),
+    /// Dépôt GitHub, « propriétaire/nom ».
+    Github(PathBuf, Option<String>),
     Metadata(PathBuf, Metadata),
     Versions(PathBuf, Vec<vcs::Version>),
 }
@@ -157,7 +159,11 @@ impl Details {
                 if stopped() {
                     return;
                 }
-                send(Detail::Thumbnail(p.project.file.clone(), p.image(THUMB)));
+                let images = p.image(THUMB).map(|i| {
+                    let frosted = crate::verre::card(&i);
+                    [i, frosted]
+                });
+                send(Detail::Thumbnail(p.project.file.clone(), images));
             }
             for Pictured { project: p, .. } in &projects {
                 if stopped() {
@@ -166,7 +172,9 @@ impl Details {
                 if let Some(dir) = p.file.parent() {
                     let status = vcs::status(dir);
                     let versions = matches!(status, Ok(Some(_))).then(|| vcs::history(dir, VERSIONS));
+                    let known = matches!(status, Ok(Some(_)));
                     send(Detail::Git(p.file.clone(), status));
+                    send(Detail::Github(p.file.clone(), if known { vcs::github_repository(dir).ok().flatten() } else { None }));
                     // Une lecture ratée se voit sur la page du projet.
                     if let Some(Ok(h)) = versions {
                         send(Detail::Versions(p.file.clone(), h.entries.into_iter().map(|e| e.version).collect()));
@@ -200,6 +208,23 @@ pub fn cover(ctx: &egui::Context, project: Pictured) -> Job<Option<egui::ColorIm
 /// Image du projet sous un verre dépoli, pour le fond de l'accueil.
 pub fn backdrop(ctx: &egui::Context, project: Pictured) -> Job<Option<egui::ColorImage>> {
     Job::start(ctx, move || project.image(BACKDROP).map(|i| crate::verre::glass(&i)))
+}
+
+/// L'image d'une carte, et la même sous un verre dépoli. Hors du fil de l'interface.
+pub fn still(file: &Path) -> Option<[egui::ColorImage; 2]> {
+    let image = thumbnail(file, THUMB)?;
+    let frosted = crate::verre::card(&image);
+    Some([image, frosted])
+}
+
+/// Comme `cover`, d'une image déjà connue.
+pub fn cover_of(ctx: &egui::Context, image: PathBuf) -> Job<Option<egui::ColorImage>> {
+    Job::start(ctx, move || thumbnail(&image, COVER))
+}
+
+/// Comme `backdrop`, d'une image déjà connue.
+pub fn scene_of(ctx: &egui::Context, image: PathBuf) -> Job<Option<egui::ColorImage>> {
+    Job::start(ctx, move || thumbnail(&image, BACKDROP).map(|i| crate::verre::glass(&i)))
 }
 
 /// Image recadrée et redimensionnée. `None` : absente ou illisible.

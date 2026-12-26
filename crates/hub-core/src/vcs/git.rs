@@ -534,7 +534,15 @@ pub(super) fn github_repository(dir: &Path) -> Result<Option<String>> {
 }
 
 fn on_github(address: &str) -> Option<String> {
-    let path = ["https://github.com/", "git@github.com:", "ssh://git@github.com/"].iter().find_map(|p| address.strip_prefix(p))?;
+    // Un nom d'utilisateur peut précéder le serveur, et les majuscules de celui-ci ne comptent pas.
+    let (start, path) = match address.split_once("://") {
+        Some((scheme, rest)) if ["https", "ssh"].iter().any(|s| scheme.eq_ignore_ascii_case(s)) => rest.split_once('/')?,
+        Some(_) => return None,
+        None => address.split_once(':').filter(|(start, _)| start.contains('@'))?,
+    };
+    if !start.rsplit('@').next()?.eq_ignore_ascii_case("github.com") {
+        return None;
+    }
     let path = path.trim_end_matches('/');
     let (owner, name) = path.strip_suffix(".git").unwrap_or(path).split_once('/')?;
     // Ce texte entre dans l'adresse d'une demande.
@@ -805,12 +813,20 @@ mod tests {
 
     #[test]
     fn depot_sur_github() {
-        for a in ["https://github.com/zoe/Jeu.git", "https://github.com/zoe/Jeu", "git@github.com:zoe/Jeu.git", "ssh://git@github.com/zoe/Jeu.git/"] {
+        for a in [
+            "https://github.com/zoe/Jeu.git",
+            "https://github.com/zoe/Jeu",
+            "git@github.com:zoe/Jeu.git",
+            "ssh://git@github.com/zoe/Jeu.git/",
+            "https://zoe@GitHub.com/zoe/Jeu.git",
+        ] {
             assert_eq!(on_github(a).as_deref(), Some("zoe/Jeu"), "{a}");
         }
         for a in [
             "https://github.com.mechant.example/zoe/Jeu",
             "https://nas.example/zoe/Jeu",
+            "https://github.com@nas.example/zoe/Jeu",
+            "http://github.com/zoe/Jeu",
             "https://github.com/zoe",
             "https://github.com/zoe/../user",
             "https://github.com/zoe/Jeu?a",

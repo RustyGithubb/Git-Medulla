@@ -44,6 +44,9 @@ print("\nCas particuliers")
 for nom, a, b in [
     ("BG sur TEXT (bouton principal, pastille)", BG, TEXT),
     ("BG sur DANGER (bouton destructif)", BG, 0xF08278),
+    ("BG sur UNSENT (bulle « à envoyer »)", BG, 0xE5484D),
+    ("BG sur BEHIND (bulle « à récupérer »)", BG, 0x9B72F2),
+    ("BG sur TEXT_FAINT (bulle « à jour »)", BG, 0x9C9C9C),
     ("TEXT sur sélection", TEXT, SELECTION),
     ("Blanc sur TODAY (WorkTable, « Quitter »)", 0xFFFFFF, 0xD06A4E),
     ("Blanc sur rouge de fermeture", 0xFFFFFF, 0xC42B1C),

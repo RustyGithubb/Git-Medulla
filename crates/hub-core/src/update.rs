@@ -372,7 +372,8 @@ mod tests {
         let again = || replace(&exe, [b"cli 2".to_vec(), b"app 2".to_vec()]);
         assert_eq!(again().unwrap_err().kind(), io::ErrorKind::ResourceBusy);
         assert_eq!(std::fs::read(&exe).unwrap(), b"app 1");
-        drop(held);
+        // Fermer ne suffit pas : un programme lancé au même instant par un autre test en garde une copie.
+        held.unlock().unwrap();
         again().unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"app 2");
         assert_eq!(names(tmp.path()), ["Ma Medulla.exe", PROGRAMS[0]]);

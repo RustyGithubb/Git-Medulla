@@ -42,6 +42,8 @@ pub(super) struct Cloning {
     name: String,
     /// Nom saisi par l'utilisateur : le choix d'un dépôt ne le remplace plus.
     named: bool,
+    /// Le nom vient de la page d'un projet en ligne.
+    online: bool,
     /// Dossier et nom déjà vérifiés, pour ne pas lire le disque à chaque image.
     target: Option<((String, String), hub_core::Result<PathBuf>)>,
     stage: Stage,
@@ -60,16 +62,18 @@ enum Stage {
     Stopped(What, Failure),
     Done {
         dir: PathBuf,
+        address: String,
     },
 }
 
 #[derive(Clone)]
 struct What {
     name: String,
+    address: String,
     target: PathBuf,
 }
 
-enum Do {
+pub(super) enum Do {
     Load,
     StopLoading,
     Connect,
@@ -96,6 +100,7 @@ impl Default for Cloning {
             parent: String::new(),
             name: String::new(),
             named: false,
+            online: false,
             target: None,
             stage: Stage::Form,
         }
@@ -167,6 +172,79 @@ impl Cloning {
         matches!(self.stage, Stage::Running { .. })
     }
 
+    /// Remplit le dossier et le nom pour un projet en ligne.
+    pub(super) fn prepare(&mut self, name: &str, parent: String) {
+        if self.parent.is_empty() {
+            self.parent = parent;
+        }
+        (self.name, self.named, self.online) = (name.to_owned(), false, true);
+        self.target = None;
+    }
+
+    /// Dossier du dépôt `address`, s'il vient d'arriver.
+    pub(super) fn done(&self, address: &str) -> Option<&Path> {
+        match &self.stage {
+            Stage::Done { dir, address: a } if a == address => Some(dir),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn arrive(&mut self, dir: PathBuf, address: &str) {
+        self.stage = Stage::Done { dir, address: address.into() };
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.stage = Stage::Form;
+    }
+
+    /// Sa page est ouverte : rien d'autre à montrer.
+    pub(super) fn seen(&mut self, file: &Path) {
+        if matches!(&self.stage, Stage::Done { dir, .. } if file.starts_with(dir)) {
+            self.stage = Stage::Form;
+        }
+    }
+
+    /// Raison de ne pas pouvoir télécharger ce dépôt.
+    pub(super) fn not_ready(&mut self, address: &str) -> Option<String> {
+        if self.running() {
+            return Some(t!("Téléchargement en cours : attends la fin", "Download in progress: wait for the end").to_owned());
+        }
+        if self.done(address).is_some() {
+            return Some(t!("Déjà téléchargé", "Already downloaded").to_owned());
+        }
+        if self.parent.trim().is_empty() || self.name.trim().is_empty() {
+            return Some(t!("Choisis un dossier et un nom", "Choose a folder and a name").to_owned());
+        }
+        self.target().as_ref().err().map(|e| e.message.clone())
+    }
+
+    /// Ce que montre la page d'un projet en ligne : le dossier d'arrivée, puis l'avancement.
+    pub(super) fn show_online(&mut self, ui: &mut egui::Ui, address: &str, name: &str, scanning: bool) -> Option<Do> {
+        let mut action = None;
+        match &self.stage {
+            Stage::Running { operation, what, since, cancelling, .. } if what.address == address => {
+                detail(ui, &format!("→ {}", what.target.display()));
+                return running(ui, operation.progress(), *since, *cancelling);
+            }
+            Stage::Running { what, .. } => {
+                hint(ui, &t!(format!("{} se télécharge : attends la fin.", what.name), format!("{} is downloading: wait for the end.", what.name)));
+                // Sa fin vide le formulaire.
+                (self.name, self.named) = (name.to_owned(), false);
+                return None;
+            }
+            Stage::Done { dir, address: a } if a == address => {
+                finished(ui, dir, false, scanning);
+                return None;
+            }
+            Stage::Stopped(what, failure) if what.address == address && failure.kind != vcs::Kind::Cancelled => action = stopped(ui, failure),
+            _ => {}
+        }
+        destination(ui, self, &mut action, false);
+        trust(ui);
+        action
+    }
+
     pub fn cancel(&self) {
         if let Stage::Running { operation, .. } = &self.stage {
             operation.cancel();
@@ -188,6 +266,12 @@ impl Library {
             self.cloning.parent = dir.display().to_string();
         }
         self.cloning.target = None;
+        // Le nom a pu servir à la page d'un projet en ligne.
+        let name = self.cloning.address().map(|a| a.name().to_owned()).unwrap_or_default();
+        if std::mem::take(&mut self.cloning.online) {
+            self.cloning.named = false;
+        }
+        self.cloning.propose(&name);
         self.cloning.panel.toggle(ctx);
         let empty = !matches!(self.cloning.repositories, Some(Ok(_))) && self.cloning.loading.is_none();
         if self.cloning.is_open() && empty {
@@ -214,6 +298,7 @@ impl Library {
         (self.cloning.repositories, self.cloning.chosen) = (None, None);
         // Créé sur l'ancien compte : un nouvel essai ne doit pas y relier le projet.
         self.configuring.created = None;
+        self.online.clear();
     }
 
     pub(super) fn update_cloning(&mut self, ctx: &egui::Context) {
@@ -234,10 +319,12 @@ impl Library {
             None => {}
             Some(Err(failure)) => c.stage = Stage::Stopped(what.clone(), failure),
             Some(Ok(dir)) => {
-                c.stage = Stage::Done { dir: dir.clone() };
+                let address = what.address.clone();
+                self.online.arrived.insert(address.clone());
+                c.stage = Stage::Done { dir: dir.clone(), address: address.clone() };
                 // Le prochain clonage repart d'un formulaire vide.
                 (c.named, c.chosen) = (false, None);
-                c.name.clear();
+                c.name = self.online.name_to_offer(&address);
                 c.address.clear();
                 if !self.config.scan_dirs.iter().any(|d| dir.starts_with(d)) {
                     self.change(|c| c.scan_dirs.push(dir));
@@ -251,9 +338,27 @@ impl Library {
         // Relu au dernier moment : le dossier a pu être pris.
         self.cloning.target = None;
         let (Ok(address), Ok(target)) = (self.cloning.address(), self.cloning.target().clone()) else { return };
-        let what = What { name: address.name().to_owned(), target: target.clone() };
+        self.begin(ctx, &address, &target);
+    }
+
+    /// Télécharge un projet en ligne, avec le dossier et le nom de sa page.
+    pub(super) fn start_online(&mut self, ctx: &egui::Context, address: &str) {
+        self.cloning.target = None;
+        let (Ok(address), Ok(target)) = (Address::parse(address), self.cloning.target().clone()) else { return };
+        self.begin(ctx, &address, &target);
+    }
+
+    pub(super) fn cancel_cloning(&mut self) {
+        self.cloning.cancel();
+        if let Stage::Running { cancelling, .. } = &mut self.cloning.stage {
+            *cancelling = true;
+        }
+    }
+
+    fn begin(&mut self, ctx: &egui::Context, address: &Address, target: &Path) {
+        let what = What { name: address.name().to_owned(), address: address.as_str().to_owned(), target: target.to_path_buf() };
         let notify = ctx.clone();
-        self.cloning.stage = match vcs::clone(&address, &target, self.token(true), &self.cloning.resume, move || notify.request_repaint()) {
+        self.cloning.stage = match vcs::clone(address, target, self.token(true), &self.cloning.resume, move || notify.request_repaint()) {
             Ok(operation) => Stage::Running { operation, what, step: Step::Connecting, since: Instant::now(), cancelling: false },
             Err(failure) => Stage::Stopped(what, failure),
         };
@@ -266,7 +371,7 @@ impl Library {
         let signed_in = if panel.is_open() { self.signed_in() } else { (false, false) };
         // Projet arrivé dans la bibliothèque.
         let row = match &self.cloning.stage {
-            Stage::Done { dir } => self.rows.iter().position(|r| r.project.file.starts_with(dir)),
+            Stage::Done { dir, .. } => self.rows.iter().position(|r| r.project.file.starts_with(dir)),
             _ => None,
         };
         let scanning = self.scanning.is_some();
@@ -280,9 +385,17 @@ impl Library {
                 ui.spacing_mut().item_spacing.y = theme::GAP_INSET;
                 let asked = match &c.stage {
                     Stage::Form => form(ui, c, signed_in),
-                    Stage::Running { operation, what, since, cancelling, .. } => running(ui, operation.progress(), what, *since, *cancelling),
-                    Stage::Stopped(what, failure) => stopped(ui, what, failure),
-                    Stage::Done { dir } => {
+                    Stage::Running { operation, what, since, cancelling, .. } => {
+                        head(ui, what);
+                        running(ui, operation.progress(), *since, *cancelling)
+                    }
+                    Stage::Stopped(what, failure) => {
+                        if failure.kind != vcs::Kind::Cancelled {
+                            head(ui, what);
+                        }
+                        stopped(ui, failure)
+                    }
+                    Stage::Done { dir, .. } => {
                         finished(ui, dir, row.is_some(), scanning);
                         None
                     }
@@ -312,12 +425,7 @@ impl Library {
                 ctx.request_repaint();
             }
             Do::Start => self.start_cloning(ctx),
-            Do::Cancel => {
-                self.cloning.cancel();
-                if let Stage::Running { cancelling, .. } = &mut self.cloning.stage {
-                    *cancelling = true;
-                }
-            }
+            Do::Cancel => self.cancel_cloning(),
             Do::Again => {
                 (self.cloning.stage, self.cloning.target) = (Stage::Form, None);
             }
@@ -413,7 +521,7 @@ fn form(ui: &mut egui::Ui, c: &mut Cloning, (github, server): (bool, bool)) -> O
         }
     }
     if ready {
-        destination(ui, c, &mut action);
+        destination(ui, c, &mut action, true);
         trust(ui);
     }
     action
@@ -483,25 +591,33 @@ fn repository(ui: &mut egui::Ui, r: &Repository, on: bool, height: f32) -> bool 
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
-fn destination(ui: &mut egui::Ui, c: &mut Cloning, action: &mut Option<Do>) {
-    let label = ui.label(t!("Dans le dossier", "In the folder"));
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = theme::GAP_INSET;
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if widgets::plain(ui, t!("Choisir…", "Choose…")).clicked() {
-                *action = Some(Do::Choose);
-            }
-            field(ui, &mut c.parent, ui.available_width(), false).labelled_by(label.id);
+fn destination(ui: &mut egui::Ui, c: &mut Cloning, action: &mut Option<Do>, summary: bool) {
+    // Chaque nom reste près de son champ.
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = theme::GAP;
+        let label = ui.label(t!("Dans le dossier", "In the folder"));
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::GAP_INSET;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::plain(ui, t!("Choisir…", "Choose…")).clicked() {
+                    *action = Some(Do::Choose);
+                }
+                field(ui, &mut c.parent, ui.available_width(), false).labelled_by(label.id);
+            });
         });
     });
-    let label = ui.label(t!("Nom du dossier", "Folder name"));
-    if field(ui, &mut c.name, ui.available_width(), false).labelled_by(label.id).changed() {
-        c.named = !c.name.is_empty();
-    }
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = theme::GAP;
+        let label = ui.label(t!("Nom du dossier", "Folder name"));
+        if field(ui, &mut c.name, ui.available_width(), false).labelled_by(label.id).changed() {
+            c.named = !c.name.is_empty();
+        }
+    });
     if c.name.trim().is_empty() || c.parent.trim().is_empty() {
         return;
     }
     match c.target() {
+        Ok(_) if !summary => {}
         Ok(dir) => {
             let text = t!(format!("Le projet sera dans {}", dir.display()), format!("The project will be in {}", dir.display()));
             hint(ui, &text);
@@ -538,7 +654,7 @@ fn trust(ui: &mut egui::Ui) {
         &icons::WARNING,
         theme::ACCENT(),
         t!("Un projet peut contenir du code et des plugins qu'Unreal exécute", "A project can contain code and plugins that Unreal runs"),
-        t!("Ne clone et n'ouvre que des projets de personnes en qui tu as confiance.", "Only clone and open projects from people you trust."),
+        t!("Ne télécharge et n'ouvre que des projets de personnes en qui tu as confiance.", "Only download and open projects from people you trust."),
         |_| {},
     );
 }
@@ -568,8 +684,7 @@ fn head(ui: &mut egui::Ui, what: &What) {
     });
 }
 
-fn running(ui: &mut egui::Ui, p: Progress, what: &What, since: Instant, cancelling: bool) -> Option<Do> {
-    head(ui, what);
+fn running(ui: &mut egui::Ui, p: Progress, since: Instant, cancelling: bool) -> Option<Do> {
     let mut action = None;
     if cancelling {
         ui.horizontal(|ui| spin(ui, t!("Annulation et nettoyage du dossier provisoire…", "Cancelling and cleaning up the temporary folder…")));
@@ -645,18 +760,17 @@ fn remaining(elapsed: u64, percent: Option<u8>) -> Option<String> {
     })
 }
 
-fn stopped(ui: &mut egui::Ui, what: &What, f: &Failure) -> Option<Do> {
+fn stopped(ui: &mut egui::Ui, f: &Failure) -> Option<Do> {
     if f.kind == vcs::Kind::Cancelled {
         return nothing(ui, t!("Clonage annulé", "Cloning cancelled"), &f.error.message, None);
     }
-    head(ui, what);
     let title = match f.kind {
         vcs::Kind::Denied => t!("Accès refusé à ce dépôt", "Access denied to this repository"),
         vcs::Kind::Account => t!("Compte à vérifier", "Check your account"),
         vcs::Kind::DiskFull => t!("Disque plein", "Disk full"),
         vcs::Kind::MissingLfs => t!("Git LFS est absent de cette machine", "Git LFS is missing on this computer"),
         vcs::Kind::Offline => t!("Hors ligne", "Offline"),
-        _ => t!("Clonage impossible", "Could not clone"),
+        _ => t!("Téléchargement impossible", "Could not download"),
     };
     let mut action = None;
     widgets::banner(ui, &icons::WARNING, theme::DANGER(), title, &f.error.message, |ui| {
@@ -671,8 +785,8 @@ fn stopped(ui: &mut egui::Ui, what: &What, f: &Failure) -> Option<Do> {
 fn finished(ui: &mut egui::Ui, dir: &Path, found: bool, scanning: bool) {
     let name = dir.file_name().unwrap_or_default().to_string_lossy();
     ui.horizontal(|ui| {
-        icons::show(ui, &icons::CHECK, 16.0, theme::TEXT());
-        ui.label(RichText::new(t!(format!("{name} est cloné"), format!("{name} is cloned"))).font(theme::title_font(theme::SECTION)));
+        icons::show(ui, &icons::CHECK, theme::ICON_BIG, theme::TEXT());
+        ui.label(RichText::new(t!(format!("{name} est téléchargé"), format!("{name} is downloaded"))).font(theme::title_font(theme::SECTION)));
     });
     detail(ui, &dir.display().to_string());
     if !found {
@@ -784,7 +898,6 @@ mod tests {
     fn chaque_etat_s_affiche() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("signal-9/x")).unwrap();
-        let what = What { name: "signal-9".into(), target: dir.path().join("signal-9") };
         let half = Progress { step: Step::ReceivingAssets, percent: Some(40), bytes: Some(768_000_000), ..Default::default() };
         let old = Instant::now().checked_sub(Duration::from_secs(120)).unwrap();
         for size in [vec2(900.0, 900.0), vec2(600.0, 900.0)] {
@@ -804,10 +917,10 @@ mod tests {
             has(show(&mut free, (false, false)), &["Le projet sera dans", "qu'Unreal exécute"]);
             free.address = "file:///tmp/x".into();
             has(show(&mut free, (false, false)), &["Seules les adresses HTTPS et SSH"]);
-            has(texts(size, |ui| _ = running(ui, half, &what, old, false)), &["Gros fichiers : 768 Mo sur environ 1,9 Go", "40 %", "Environ 3 min restantes", "Étape 2 sur 3"]);
-            has(texts(size, |ui| _ = running(ui, half, &what, old, true)), &["Annulation et nettoyage"]);
-            has(texts(size, |ui| _ = stopped(ui, &what, &failure(vcs::Kind::Cancelled))), &["Clonage annulé"]);
-            has(texts(size, |ui| _ = stopped(ui, &what, &failure(vcs::Kind::MissingLfs))), &["Git LFS est absent"]);
+            has(texts(size, |ui| _ = running(ui, half, old, false)), &["Gros fichiers : 768 Mo sur environ 1,9 Go", "40 %", "Environ 3 min restantes", "Étape 2 sur 3"]);
+            has(texts(size, |ui| _ = running(ui, half, old, true)), &["Annulation et nettoyage"]);
+            has(texts(size, |ui| _ = stopped(ui, &failure(vcs::Kind::Cancelled))), &["Clonage annulé"]);
+            has(texts(size, |ui| _ = stopped(ui, &failure(vcs::Kind::MissingLfs))), &["Git LFS est absent"]);
             has(texts(size, |ui| finished(ui, dir.path(), false, false)), &["Aucun projet Unreal trouvé"]);
         }
     }
