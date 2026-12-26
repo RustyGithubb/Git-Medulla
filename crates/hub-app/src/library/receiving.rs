@@ -799,7 +799,7 @@ fn sides(ui: &mut egui::Ui, c: &Conflict, current: Option<Choice>) -> Option<Cho
         ui.data_mut(|d| d.insert_temp(id, tallest));
         ui.ctx().request_discard("cartes de même hauteur");
     }
-    detail(ui, t!("La version écartée va toujours dans les copies de secours du Hub.", "The version you leave always goes to the Hub's backups."));
+    detail(ui, t!("La version écartée va toujours dans les copies de secours de Git Medulla.", "The version you leave always goes to Git Medulla's backups."));
     if let Ok(dir) = hub_core::paths::backups_dir() {
         ui.add(egui::Label::new(RichText::new(dir.display().to_string()).small().monospace().color(theme::TEXT_MUTED())).wrap());
     }
@@ -882,8 +882,8 @@ fn unreal(ui: &mut egui::Ui, action: &mut Option<Do>) {
         theme::ACCENT(),
         t!("Unreal est ouvert sur ce projet, ferme-le", "Unreal is open on this project, close it"),
         t!(
-            "Il garde des assets ouverts : les remplacer maintenant pourrait les abîmer. Le Hub ne ferme rien à ta place.",
-            "It keeps assets open: replacing them now could damage them. The Hub closes nothing for you."
+            "Il garde des assets ouverts : les remplacer maintenant pourrait les abîmer. Git Medulla ne ferme rien à ta place.",
+            "It keeps assets open: replacing them now could damage them. Git Medulla closes nothing for you."
         ),
         |ui| {
             if ui.button(t!("Vérifier à nouveau", "Check again")).clicked() {
@@ -904,13 +904,13 @@ fn replacing(ui: &mut egui::Ui, list: &[&Path]) {
     };
     let text = if list.len() == 1 {
         t!(
-            "Ton fichier sera copié dans les copies de secours du Hub, puis prendra la version du serveur.",
-            "Your file will be copied to the Hub's backups, then take the server's version."
+            "Ton fichier sera copié dans les copies de secours de Git Medulla, puis prendra la version du serveur.",
+            "Your file will be copied to Git Medulla's backups, then take the server's version."
         )
     } else {
         t!(
-            "Tes fichiers seront copiés dans les copies de secours du Hub, puis prendront la version du serveur.",
-            "Your files will be copied to the Hub's backups, then take the server's version."
+            "Tes fichiers seront copiés dans les copies de secours de Git Medulla, puis prendront la version du serveur.",
+            "Your files will be copied to Git Medulla's backups, then take the server's version."
         )
     };
     widgets::banner(ui, &icons::WARNING, theme::DANGER(), &title, text, |ui| {
@@ -1022,7 +1022,7 @@ fn foot(ui: &mut egui::Ui, stage: &Stage, opened: bool, quitting: bool, pick: &P
                 }
             }
             (Stage::Running { .. } | Stage::Checking(_), _) if quitting => {
-                t!("Le Hub se fermera dès que tes fichiers seront en place.", "The Hub will close once your files are in place.")
+                t!("Git Medulla se fermera dès que tes fichiers seront en place.", "Git Medulla will close once your files are in place.")
             }
             (Stage::Running { .. }, _) => {
                 action = close(ui, t!("Fermer", "Close"));

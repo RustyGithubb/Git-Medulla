@@ -38,11 +38,11 @@ for p in libs:
         t = f.read_text(errors="replace").replace("\r\n", "\n").strip()
         textes.setdefault(t, set()).add(nom)
 
-out = ["Bibliothèques libres utilisées par UE Hub", "", "Pour chacune : version, licence, auteurs et code source.", ""]
+out = ["Bibliothèques libres utilisées par Git Medulla", "", "Pour chacune : version, licence, auteurs et code source.", ""]
 for p in libs:
     out.append(f"{p['name']} {p['version']} | {p['license'] or 'voir le texte'} | {', '.join(p['authors']) or '-'} | {p['repository'] or 'https://crates.io/crates/' + p['name']}")
 if sans:
-    out += ["", "Sans texte joint par leurs auteurs ; quand le choix existe, UE Hub les utilise sous Apache-2.0 (texte plus bas) :", ", ".join(sans)]
+    out += ["", "Sans texte joint par leurs auteurs ; quand le choix existe, Git Medulla les utilise sous Apache-2.0 (texte plus bas) :", ", ".join(sans)]
 for t, noms in sorted(textes.items(), key=lambda x: min(x[1])):
     out += ["", "=" * 80, ", ".join(sorted(noms)), "=" * 80, "", t]
 SORTIE.write_text("\n".join(out) + "\n")

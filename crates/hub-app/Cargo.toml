@@ -8,7 +8,7 @@ license.workspace = true
 publish = false
 
 [[bin]]
-name = "ue-hub"
+name = "git-medulla"
 path = "src/main.rs"
 
 [dependencies]

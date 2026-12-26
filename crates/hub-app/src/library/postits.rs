@@ -417,7 +417,8 @@ fn title(ui: &mut egui::Ui, text: &str) -> egui::Id {
 fn unreadable(ui: &mut egui::Ui, e: &hub_core::Error, path: &Path) -> Option<Do> {
     title(ui, t!("Note illisible", "Unreadable note"));
     ui.label(
-        RichText::new(t!("Le fichier de cette note est abîmé. Le Hub ne le modifie pas.", "This note's file is damaged. The Hub does not change it.")).color(theme::TEXT_MUTED()),
+        RichText::new(t!("Le fichier de cette note est abîmé. Git Medulla ne le modifie pas.", "This note's file is damaged. Git Medulla does not change it."))
+            .color(theme::TEXT_MUTED()),
     );
     ui.label(RichText::new(path.display().to_string()).small().monospace());
     widgets::error_detail(ui, e);

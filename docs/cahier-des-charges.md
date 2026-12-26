@@ -103,7 +103,7 @@ hub/
     hub-core/        logique, sans interface
     hub-cli/         commandes, réponses JSON
     hub-app/         application Windows
-  plugin/HubUnreal/  plugin Unreal léger
+  plugin/GitMedulla/ plugin Unreal léger
   design/            livrables de Gardien DA
   docs/              installation, contribution
   tests/fixtures/    faux projets Unreal, très légers

@@ -555,8 +555,8 @@ fn findings(ui: &mut egui::Ui, check: &Check) {
             t!(format!("{n} assets sont enregistrés sans Git LFS"), format!("{n} assets are stored without Git LFS"))
         };
         let text = t!(
-            "Ils alourdissent chaque copie. Le Hub ne les répare pas seul : il faudrait réécrire les versions déjà faites.",
-            "They make every copy heavier. The Hub does not repair them by itself: the existing versions would have to be rewritten."
+            "Ils alourdissent chaque copie. Git Medulla ne les répare pas seul : il faudrait réécrire les versions déjà faites.",
+            "They make every copy heavier. Git Medulla does not repair them by itself: the existing versions would have to be rewritten."
         );
         widgets::banner(ui, &icons::WARNING, theme::ACCENT(), &title, text, |_| {});
         rows(ui, "hors_lfs", n, height, |i| Line::new(&icons::WARNING, &check.outside[i], String::new()));

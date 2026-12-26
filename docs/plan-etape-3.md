@@ -42,7 +42,7 @@
 - **Dépendances :** aucune.
 
 ### T5. Plugin Hub pour Unreal (fait, à essayer par Dorian)
-- **Où il est :** sources dans `plugin/HubUnreal`, incluses dans l'app. Le Hub les compile avec le moteur du projet (30 s), puis les place dans `Plugins/HubUnreal`.
+- **Où il est :** sources dans `plugin/GitMedulla`, incluses dans l'app. Le Hub les compile avec le moteur du projet (30 s), puis les place dans `Plugins/GitMedulla`.
 - **Propre à la machine :** ce dossier est ignoré par Git ici seulement. Partagé sans ses fichiers compilés, il empêcherait un collègue sans compilateur d'ouvrir le projet.
 - **Vérifié :** compilation, chargement, menus et appels à `hub-cli` dans l'éditeur 5.7.4 sans fenêtre. Pas encore vus à l'écran, ni essayés avec un vrai serveur ou sous Windows.
 - **Objectif :** un menu Hub dans l'éditeur : Récupérer, Envoyer, Réserver, Ouvrir le Hub ; indicateur d'état ; « Réserver » et « Ouvrir la documentation » au clic droit sur un asset.

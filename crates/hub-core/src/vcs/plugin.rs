@@ -1,4 +1,4 @@
-//! Plugin Unreal du Hub : compilé avec le moteur du projet, puis placé dans `Plugins/HubUnreal`.
+//! Plugin Unreal du Hub : compilé avec le moteur du projet, puis placé dans `Plugins/GitMedulla`.
 //! Propre à cette machine : il n'est jamais envoyé à l'équipe, qui pourrait ne pas avoir de quoi le compiler.
 
 use std::io;
@@ -12,23 +12,25 @@ use super::{backup, git};
 use crate::Error;
 use crate::projects::engines::Engine;
 
-const NAME: &str = "HubUnreal";
+const NAME: &str = "GitMedulla";
+/// Son premier nom : remplacé à l'installation, sinon Unreal chargerait les deux.
+const FORMER: &str = "HubUnreal";
 
 macro_rules! source {
     ($path:literal) => {
-        ($path, include_str!(concat!("../../../../plugin/HubUnreal/", $path)))
+        ($path, include_str!(concat!("../../../../plugin/GitMedulla/", $path)))
     };
 }
 
 /// Le plugin voyage dans le Hub : rien à télécharger.
 const SOURCES: [(&str, &str); 7] = [
-    source!("HubUnreal.uplugin"),
-    source!("Source/HubUnreal/HubUnreal.Build.cs"),
-    source!("Source/HubUnreal/Private/HubCli.cpp"),
-    source!("Source/HubUnreal/Private/HubCli.h"),
-    source!("Source/HubUnreal/Private/HubTests.cpp"),
-    source!("Source/HubUnreal/Private/HubText.h"),
-    source!("Source/HubUnreal/Private/HubUnrealModule.cpp"),
+    source!("GitMedulla.uplugin"),
+    source!("Source/GitMedulla/GitMedulla.Build.cs"),
+    source!("Source/GitMedulla/Private/HubCli.cpp"),
+    source!("Source/GitMedulla/Private/HubCli.h"),
+    source!("Source/GitMedulla/Private/HubTests.cpp"),
+    source!("Source/GitMedulla/Private/HubText.h"),
+    source!("Source/GitMedulla/Private/GitMedullaModule.cpp"),
 ];
 
 const SYSTEM: &str = if cfg!(windows) { "Win64" } else { "Linux" };
@@ -44,6 +46,9 @@ pub enum Plugin {
 /// État du plugin dans un projet. Lit quelques petits fichiers.
 pub fn plugin(project: &Path, engine: &Engine) -> Plugin {
     let dir = folder(project);
+    if former(project).is_some() {
+        return Plugin::Outdated;
+    }
     if dir.symlink_metadata().is_err() {
         return Plugin::Missing;
     }
@@ -63,6 +68,11 @@ fn folder(project: &Path) -> PathBuf {
     project.with_file_name("Plugins").join(NAME)
 }
 
+/// Plugin de l'ancien nom, s'il est là.
+fn former(project: &Path) -> Option<PathBuf> {
+    Some(project.with_file_name("Plugins").join(FORMER)).filter(|d| d.join("HubUnreal.uplugin").is_file())
+}
+
 fn binaries(dir: &Path) -> PathBuf {
     dir.join("Binaries").join(SYSTEM)
 }
@@ -77,8 +87,9 @@ fn build_id(binaries: &Path) -> Option<String> {
 fn install(context: &mut Context, place: &Place, dir: &Path, engine: &Engine) -> Result<Option<PathBuf>, Failure> {
     let target = folder(&place.project);
     // À travers un lien, d'autres fichiers que ceux du projet seraient remplacés.
-    if let Some(link) = [&dir.join("Plugins"), &target].into_iter().find(|d| d.symlink_metadata().is_ok_and(|m| !m.is_dir())) {
-        return Err(Error::new("Le dossier Plugins du projet est un lien ou un fichier. Le Hub n'y touche pas.", link.display()).into());
+    let former = former(&place.project);
+    if let Some(link) = [Some(&dir.join("Plugins")), Some(&target), former.as_ref()].into_iter().flatten().find(|d| d.symlink_metadata().is_ok_and(|m| !m.is_dir())) {
+        return Err(Error::new("Le dossier Plugins du projet est un lien ou un fichier. Git Medulla n'y touche pas.", link.display()).into());
     }
     // Vérifié avant une minute de compilation, puis encore juste avant de remplacer.
     let free = || if (place.in_use)(&place.project) { Err(Failure::new(Kind::InUse, "Unreal ouvert")) } else { Ok(()) };
@@ -103,20 +114,28 @@ fn install(context: &mut Context, place: &Place, dir: &Path, engine: &Engine) ->
     context.check()?;
     free()?;
     let _ = context.finish_anyway();
+    let olds: Vec<PathBuf> = former.into_iter().chain(target.exists().then(|| target.clone())).collect();
     let mut copies = None;
-    if target.exists() {
-        let old = files(&target).map_err(|e| Failure::from_io(e, "ancien plugin"))?;
+    for old in &olds {
+        let list = files(old).map_err(|e| Failure::from_io(e, "ancien plugin"))?;
         let name = place.project.file_stem().unwrap_or_default().to_string_lossy();
-        copies = Some(backup::copy(&place.backups, &name, &target, &old).map_err(|e| Failure::from_io(e, "copie de secours du plugin"))?);
-        // L'ancien part avec le dossier provisoire, une fois le nouveau en place.
-        let aside = new.path().join("ancien");
-        std::fs::rename(&target, &aside).map_err(|e| Failure::from_io(e, "ancien plugin"))?;
-        if let Err(e) = std::fs::rename(&fresh, &target) {
-            let _ = std::fs::rename(&aside, &target);
-            return Err(Failure::from_io(e, "installation du plugin"));
+        copies = Some(backup::copy(&place.backups, &name, old, &list).map_err(|e| Failure::from_io(e, "copie de secours du plugin"))?);
+    }
+    // Les anciens partent avec le dossier provisoire, une fois le nouveau en place.
+    let mut moved: Vec<(&PathBuf, PathBuf)> = Vec::new();
+    let mut swap = || {
+        for (i, old) in olds.iter().enumerate() {
+            let aside = new.path().join(format!("ancien {i}"));
+            std::fs::rename(old, &aside)?;
+            moved.push((old, aside));
         }
-    } else {
-        std::fs::rename(&fresh, &target).map_err(|e| Failure::from_io(e, "installation du plugin"))?;
+        std::fs::rename(&fresh, &target)
+    };
+    if let Err(e) = swap() {
+        for (old, aside) in moved {
+            let _ = std::fs::rename(aside, old);
+        }
+        return Err(Failure::from_io(e, "installation du plugin"));
     }
     Ok(copies)
 }
@@ -145,7 +164,7 @@ fn build(context: &mut Context, work: &Path, engine: &Engine) -> Result<PathBuf,
     }
     let log = work.join("compilation.log");
     let done = context.program(command, "compilation du plugin", &log);
-    let module = if cfg!(windows) { "UnrealEditor-HubUnreal.dll" } else { "libUnrealEditor-HubUnreal.so" };
+    let module = if cfg!(windows) { "UnrealEditor-GitMedulla.dll" } else { "libUnrealEditor-GitMedulla.so" };
     match done {
         Ok(()) if binaries(&dir).join(module).is_file() => Ok(dir),
         Err(f) if f.kind == Kind::Cancelled => Err(f),
@@ -243,7 +262,7 @@ mod tests {
         let build = engine.join("Engine/Build/BatchFiles/Linux/Build.sh");
         std::fs::write(
             &build,
-            format!("#!/bin/sh\nfor a; do case \"$a\" in -Project=*) p=\"${{a#-Project=}}\";; esac; done\nd=\"$(dirname \"$p\")/Plugins/HubUnreal\"\n{script}\n"),
+            format!("#!/bin/sh\nfor a; do case \"$a\" in -Project=*) p=\"${{a#-Project=}}\";; esac; done\nd=\"$(dirname \"$p\")/Plugins/GitMedulla\"\n{script}\n"),
         )
         .unwrap();
         std::fs::set_permissions(&build, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -251,7 +270,7 @@ mod tests {
         (dir, place, Engine { dir: engine, version: Version { major: 5, minor: 7, patch: 4 } })
     }
 
-    const GOOD: &str = r#"mkdir -p "$d/Binaries/Linux" "$d/Intermediate"; echo x > "$d/Intermediate/x.o"; echo so > "$d/Binaries/Linux/libUnrealEditor-HubUnreal.so"; echo '{"BuildId":"42"}' > "$d/Binaries/Linux/UnrealEditor.modules""#;
+    const GOOD: &str = r#"mkdir -p "$d/Binaries/Linux" "$d/Intermediate"; echo x > "$d/Intermediate/x.o"; echo so > "$d/Binaries/Linux/libUnrealEditor-GitMedulla.so"; echo '{"BuildId":"42"}' > "$d/Binaries/Linux/UnrealEditor.modules""#;
 
     fn go(place: &Place, engine: &Engine) -> Result<Option<PathBuf>, Failure> {
         let mut op = install_plugin(place.clone(), engine.clone(), || {})?;
@@ -283,16 +302,35 @@ mod tests {
         assert!(!target.join("Intermediate").exists());
 
         // Autre moteur, ou fichier changé : à refaire, et l'ancien est copié d'abord.
-        std::fs::write(target.join("HubUnreal.uplugin"), "à moi").unwrap();
+        std::fs::write(target.join("GitMedulla.uplugin"), "à moi").unwrap();
         assert_eq!(plugin(&place.project, &engine), Plugin::Outdated);
         let copies = go(&place, &engine).unwrap().unwrap();
-        assert_eq!(std::fs::read_to_string(copies.join("HubUnreal.uplugin")).unwrap(), "à moi");
+        assert_eq!(std::fs::read_to_string(copies.join("GitMedulla.uplugin")).unwrap(), "à moi");
         assert_eq!(plugin(&place.project, &engine), Plugin::Current);
         // Une seule ligne ajoutée, et aucun dossier provisoire oublié.
         let exclude = std::fs::read_to_string(repo.join(".git/info/exclude")).unwrap();
-        assert_eq!(exclude.matches("HubUnreal").count(), 1);
+        assert_eq!(exclude.matches("GitMedulla").count(), 1);
         assert_eq!(std::fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
         assert_eq!(std::fs::read_dir(dir.path().join("donnees")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn remplace_le_plugin_de_l_ancien_nom() {
+        let (_dir, place, engine) = bench(GOOD);
+        let old = place.project.with_file_name("Plugins").join(FORMER);
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("HubUnreal.uplugin"), "ancien").unwrap();
+        assert_eq!(plugin(&place.project, &engine), Plugin::Outdated);
+
+        let (_other, _, broken) = bench("exit 6");
+        assert!(go(&place, &broken).is_err());
+        assert!(old.exists(), "l'ancien reste si le nouveau échoue");
+
+        let copies = go(&place, &engine).unwrap().unwrap();
+        assert_eq!(std::fs::read_to_string(copies.join("HubUnreal.uplugin")).unwrap(), "ancien");
+        assert!(!old.exists());
+        assert_eq!(plugin(&place.project, &engine), Plugin::Current);
+        assert_eq!(std::fs::read_dir(old.parent().unwrap()).unwrap().count(), 1);
     }
 
     #[test]

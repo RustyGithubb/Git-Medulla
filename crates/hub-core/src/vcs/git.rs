@@ -111,7 +111,7 @@ fn command(dir: &Path, args: &[&str]) -> Command {
 
 pub(super) fn start_error(e: io::Error) -> Error {
     if e.kind() == io::ErrorKind::NotFound {
-        Error::new("Git est introuvable. Installe Git, puis relance le Hub.", e)
+        Error::new("Git est introuvable. Installe Git, puis relance Git Medulla.", e)
     } else {
         Error::new("Git n'a pas pu démarrer. Vérifie son installation.", e)
     }

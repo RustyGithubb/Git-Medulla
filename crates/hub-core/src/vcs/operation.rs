@@ -64,7 +64,7 @@ impl Failure {
             Kind::Offline => "Le serveur est injoignable. Vérifie ta connexion, puis réessaie.",
             Kind::Denied => "Le serveur refuse l'accès, ou ce dépôt n'existe pas. Vérifie l'adresse et ton compte.",
             Kind::DiskFull => "Le disque est plein. Libère de la place, puis réessaie.",
-            Kind::MissingLfs => "Git LFS est introuvable. Installe-le, puis relance le Hub.",
+            Kind::MissingLfs => "Git LFS est introuvable. Installe-le, puis relance Git Medulla.",
             Kind::Quota => "L'espace réservé aux gros fichiers est épuisé sur le serveur. Augmente-le ou libère de la place.",
             Kind::Changed => "Le projet a changé entre-temps. Vérifie la liste, puis recommence.",
             Kind::Conflict => "Des fichiers ont changé ici et sur le serveur. Récupère d'abord : rien n'a été remplacé.",
@@ -73,7 +73,7 @@ impl Failure {
             Kind::Taken => "Ce fichier est réservé par quelqu'un d'autre.",
             Kind::Outdated => "Le serveur a une version plus récente. Récupère d'abord.",
             Kind::Unsent => "Des changements ne sont pas encore envoyés. Envoie-les d'abord.",
-            Kind::Account => "Le Hub n'a pas pu utiliser ton compte. Ouvre le Compte pour te reconnecter.",
+            Kind::Account => "Git Medulla n'a pas pu utiliser ton compte. Ouvre le Compte pour te reconnecter.",
             Kind::Other => "L'opération a échoué. Copie le détail pour chercher la cause.",
         };
         Failure { kind, error: Error::new(message, detail) }
@@ -516,7 +516,7 @@ pub(super) fn refuse_programs(git: &Git, access: Access, signed_in: bool) -> Res
             return Err(Failure {
                 kind: Kind::Other,
                 error: Error::new(
-                    "Ce projet contient un réglage Git qui change la connexion au serveur. Par sécurité, le Hub ne lui confie pas ton compte. Retire ce réglage si tu ne le connais pas.",
+                    "Ce projet contient un réglage Git qui change la connexion au serveur. Par sécurité, Git Medulla ne lui confie pas ton compte. Retire ce réglage si tu ne le connais pas.",
                     redact(&format!("réglage du dépôt : {key}"), &[]),
                 ),
             });
@@ -525,7 +525,7 @@ pub(super) fn refuse_programs(git: &Git, access: Access, signed_in: bool) -> Res
             return Err(Failure {
                 kind: Kind::Other,
                 error: Error::new(
-                    "Ce projet contient un réglage Git qui lance un programme. Par sécurité, le Hub ne le synchronise pas. Retire ce réglage si tu ne le connais pas.",
+                    "Ce projet contient un réglage Git qui lance un programme. Par sécurité, Git Medulla ne le synchronise pas. Retire ce réglage si tu ne le connais pas.",
                     redact(&format!("réglage du dépôt : {key}"), &[]),
                 ),
             });

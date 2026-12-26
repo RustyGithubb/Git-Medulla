@@ -2,8 +2,8 @@
 	"FileVersion": 3,
 	"Version": 1,
 	"VersionName": "0.1.0",
-	"FriendlyName": "Hub",
-	"Description": "Réserver, envoyer et récupérer depuis Unreal, avec le Hub.",
+	"FriendlyName": "Git Medulla",
+	"Description": "Réserver, envoyer et récupérer depuis Unreal, avec Git Medulla.",
 	"Category": "Editor",
 	"CreatedBy": "NOIREL Dorian",
 	"EnabledByDefault": true,
@@ -12,7 +12,7 @@
 	"Installed": false,
 	"Modules": [
 		{
-			"Name": "HubUnreal",
+			"Name": "GitMedulla",
 			"Type": "Editor",
 			"LoadingPhase": "Default"
 		}

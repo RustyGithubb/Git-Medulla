@@ -1,6 +1,6 @@
 # Installer Forgejo sur son serveur
 
-Pour un serveur sous Debian 13, avec Tailscale. Compter une heure. À la fin, le Hub se connecte à `https://ADRESSE:8443`, de chez soi comme d'ailleurs, sans rien ouvrir sur Internet.
+Pour un serveur sous Debian 13, avec Tailscale. Compter une heure. À la fin, Git Medulla se connecte à `https://ADRESSE:8443`, de chez soi comme d'ailleurs, sans rien ouvrir sur Internet.
 
 Mots à remplacer dans les commandes :
 
@@ -116,7 +116,7 @@ sudo chmod -R u=rwX,g=rX,o= /etc/forgejo/secrets
 
 ## 4. Les réglages et le service
 
-Sur le **PC**, depuis le dossier du Hub :
+Sur le **PC**, depuis le dossier de Git Medulla :
 
 ```sh
 scp outils/forgejo/app.ini outils/forgejo/forgejo.service COMPTE@SERVEUR:
@@ -176,11 +176,11 @@ Crée ton compte administrateur et affiche un mot de passe provisoire.
 
 Connecte-toi sur `https://ADRESSE:8443` : Forgejo demande un nouveau mot de passe. Garde-le dans ton gestionnaire de mots de passe.
 
-## 7. Le Hub
+## 7. Git Medulla
 
 1. **Compte → Mon serveur → Connecter un serveur Forgejo**, avec l'adresse `https://ADRESSE:8443`.
 2. **Créer un jeton** ouvre la bonne page de Forgejo. Donne-lui les droits **repository** et **user**, en lecture et écriture.
-3. Colle le jeton dans le Hub, puis **Connecter**.
+3. Colle le jeton dans Git Medulla, puis **Connecter**.
 
 ✔ Ton nom apparaît sous « Mon serveur ».
 

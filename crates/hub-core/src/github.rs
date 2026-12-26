@@ -76,7 +76,7 @@ fn failure(kind: Kind, detail: impl std::fmt::Display) -> Failure {
         Kind::Refused => "Tu as refusé l'accès sur GitHub. Recommence si c'était une erreur.",
         Kind::Vault => "Le coffre de mots de passe du système est indisponible. Ouvre-le, puis recommence.",
         Kind::SignedOut => "Reconnecte ton compte GitHub.",
-        Kind::NotConfigured => "La connexion à GitHub n'est pas encore disponible dans cette version du Hub.",
+        Kind::NotConfigured => "La connexion à GitHub n'est pas encore disponible dans cette version de Git Medulla.",
         Kind::Exists => "Un dépôt porte déjà ce nom sur ton compte GitHub. Choisis un autre nom, ou colle l'adresse du dépôt.",
         Kind::Address | Kind::Certificate | Kind::Scope | Kind::Other => "La connexion à GitHub a échoué. Copie le détail pour chercher la cause.",
     };
@@ -156,7 +156,7 @@ impl Github {
             avatars: "https://avatars.githubusercontent.com/".into(),
             client_id: CLIENT_ID.into(),
             dir: file.parent().unwrap_or(&file).into(),
-            vault: Box::new(vault::System("github")),
+            vault: vault::system("github"),
         })
     }
 
@@ -528,7 +528,7 @@ pub(crate) fn settings(https_only: bool) -> ureq::config::ConfigBuilder<ureq::ty
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_global(Some(Duration::from_secs(30)))
-        .user_agent("UE-Hub")
+        .user_agent("Git-Medulla")
         .tls_config(tls)
 }
 

@@ -31,7 +31,7 @@ fn failure(kind: Kind, detail: impl std::fmt::Display) -> Failure {
         Kind::Vault => "Le coffre de mots de passe du système est indisponible. Ouvre-le, puis recommence.",
         Kind::SignedOut => "Ton serveur refuse ce jeton. Crée-en un nouveau, puis reconnecte-toi.",
         Kind::Address => "Cette adresse ne mène pas à un serveur Forgejo. Copie celle de sa page d'accueil, qui commence par https://.",
-        Kind::Certificate => "Le certificat de ce serveur n'est pas reconnu : le Hub ne lui confie pas ton jeton.",
+        Kind::Certificate => "Le certificat de ce serveur n'est pas reconnu : Git Medulla ne lui confie pas ton jeton.",
         Kind::Scope => "Ce jeton n'a pas les droits nécessaires. Crée-en un avec l'écriture sur « repository » et « user ».",
         Kind::Exists => "Un dépôt porte déjà ce nom sur ton serveur. Choisis un autre nom, ou colle l'adresse du dépôt.",
         Kind::Refused | Kind::CodeExpired | Kind::NotConfigured | Kind::Other => "Ton serveur a répondu de façon inattendue. Copie le détail pour chercher la cause.",
@@ -88,7 +88,7 @@ pub struct Forgejo {
 impl Forgejo {
     pub fn new() -> crate::Result<Forgejo> {
         let file = paths::config_file()?;
-        Ok(Forgejo { agent: agent(), dir: file.parent().unwrap_or(&file).into(), vault: Box::new(vault::System("forgejo")) })
+        Ok(Forgejo { agent: agent(), dir: file.parent().unwrap_or(&file).into(), vault: vault::system("forgejo") })
     }
 
     fn profile_file(&self) -> PathBuf {

@@ -591,7 +591,7 @@ fn explain(e: &Failure) -> (Color32, &'static str, &str, &'static str) {
             (info, t!("Ce code a expiré", "This code has expired"), text, t!("Obtenir un nouveau code", "Get a new code"))
         }
         Kind::Refused => {
-            let text = t!("Tu as refusé sur GitHub : le Hub n'a accès à rien.", "You refused on GitHub: the Hub has no access.");
+            let text = t!("Tu as refusé sur GitHub : Git Medulla n'a accès à rien.", "You refused on GitHub: Git Medulla has no access.");
             (theme::DANGER(), t!("Autorisation refusée", "Access refused"), text, again)
         }
         Kind::Offline => {
@@ -622,7 +622,8 @@ fn busy(ui: &mut egui::Ui, text: &str) {
 /// Portée de l'accord donné à GitHub, dite avant de l'accepter.
 fn access(ui: &mut egui::Ui) {
     let text = t!("Accès à tous tes dépôts, lecture et écriture", "Access to all your repositories, read and write");
-    let more = t!("Les tiens et ceux où tu es contributeur. Le Hub ne voit jamais ton mot de passe.", "Yours and those you contribute to. The Hub never sees your password.");
+    let more =
+        t!("Les tiens et ceux où tu es contributeur. Git Medulla ne voit jamais ton mot de passe.", "Yours and those you contribute to. Git Medulla never sees your password.");
     ui.label(RichText::new(text).size(theme::DETAIL).color(theme::ACCENT())).on_hover_text(more);
 }
 

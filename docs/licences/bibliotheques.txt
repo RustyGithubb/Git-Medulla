@@ -1,4 +1,4 @@
-Bibliothèques libres utilisées par UE Hub
+Bibliothèques libres utilisées par Git Medulla
 
 Pour chacune : version, licence, auteurs et code source.
 
@@ -426,7 +426,7 @@ zvariant 5.15.1 | MIT | Zeeshan Ali Khan <zeeshanak@gnome.org> | https://github.
 zvariant_derive 5.15.1 | MIT | Zeeshan Ali Khan <zeeshanak@gnome.org> | https://github.com/z-galaxy/zbus/
 zvariant_utils 4.2.0 | MIT | Zeeshan Ali Khan <zeeshanak@gnome.org>, turbocooler <turbocooler@cocaine.ninja> | https://github.com/z-galaxy/zbus/
 
-Sans texte joint par leurs auteurs ; quand le choix existe, UE Hub les utilise sous Apache-2.0 (texte plus bas) :
+Sans texte joint par leurs auteurs ; quand le choix existe, Git Medulla les utilise sous Apache-2.0 (texte plus bas) :
 accesskit 0.25.2, accesskit_atspi_common 0.21.2, accesskit_consumer 0.39.3, accesskit_unix 0.24.2, accesskit_windows 0.35.3, accesskit_winit 0.34.3, alloc-stdlib 0.2.4, clipboard-win 5.5.1, ecolor 0.37.0, eframe 0.37.0, egui 0.37.0, egui-wgpu 0.37.0, egui-winit 0.37.0, egui_glow 0.37.0, egui_system_font_provider 0.37.0, emath 0.37.0, epaint 0.37.0, profiling 1.0.18, spirv 0.4.0+sdk-1.4.341.0
 
 ================================================================================

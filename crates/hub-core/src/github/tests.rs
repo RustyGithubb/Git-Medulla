@@ -95,7 +95,7 @@ fn fake(broken: bool, answers: impl IntoIterator<Item = (u16, String)>) -> Fake 
         api: base.clone(),
         avatars: format!("{base}/avatars/"),
         client_id: "public".into(),
-        dir: dir.path().join("UE Hub"),
+        dir: dir.path().join("Git Medulla"),
         vault: Box::new(vault.clone()),
     };
     Fake { hub, vault, seen, _dir: dir }

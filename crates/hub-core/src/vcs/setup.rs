@@ -189,7 +189,7 @@ fn additions(root: &Path, team: bool) -> Result<Vec<Addition>, Failure> {
     let read = |name: &str| match std::fs::read(root.join(name)) {
         // Un lien pourrait mener à un fichier privé, dont le contenu partirait avec le projet.
         _ if root.join(name).symlink_metadata().is_ok_and(|m| !m.is_file()) => {
-            Err(Error::new(format!("{name} n'est pas un vrai fichier, mais un lien ou un dossier. Le Hub n'y touche pas."), root.join(name).display()).into())
+            Err(Error::new(format!("{name} n'est pas un vrai fichier, mais un lien ou un dossier. Git Medulla n'y touche pas."), root.join(name).display()).into())
         }
         Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -251,7 +251,7 @@ pub(super) fn run(context: &mut Context, place: &Place, dir: &Path, order: &Setu
     let new = !is_repo(dir)?;
     let root = if new { dir.to_path_buf() } else { receive::root(&Git::new(dir)?)? };
     if new && dir.join(".git").symlink_metadata().is_ok() {
-        return Err(Error::new("Ce projet contient déjà un dossier .git, que Git ne reconnaît pas. Le Hub n'y touche pas.", dir.join(".git").display()).into());
+        return Err(Error::new("Ce projet contient déjà un dossier .git, que Git ne reconnaît pas. Git Medulla n'y touche pas.", dir.join(".git").display()).into());
     }
     if new && !place.signature.is_complete() {
         return Err(Failure::new(Kind::Signature, "nom ou e-mail vide"));
@@ -358,7 +358,7 @@ fn create(context: &mut Context, place: &Place, dir: &Path, order: &Setup) -> Re
 fn add_server(context: &Context, git: &Git, root: &Path, order: &Setup) -> Result<(), Failure> {
     let Some(address) = &order.address else { return Ok(()) };
     if git::remote(git)?.is_some() {
-        return Err(Error::new("Ce projet a déjà un serveur. Le Hub ne le remplace pas.", "remote présent").into());
+        return Err(Error::new("Ce projet a déjà un serveur. Git Medulla ne le remplace pas.", "remote présent").into());
     }
     context.git(root, Access::Server, &["remote", "add", "--", "origin", address.as_str()]).map(|_| ())
 }

@@ -344,7 +344,10 @@ impl Editing {
                 });
                 if self.failed {
                     let (question, label) = if self.refused {
-                        (t!("Quitter le Hub sans enregistrer ce document ?", "Quit the Hub without saving this document?"), t!("Quitter sans enregistrer", "Quit without saving"))
+                        (
+                            t!("Quitter Git Medulla sans enregistrer ce document ?", "Quit Git Medulla without saving this document?"),
+                            t!("Quitter sans enregistrer", "Quit without saving"),
+                        )
                     } else {
                         (t!("Abandonner ce qui n'est pas enregistré ?", "Discard what is not saved?"), t!("Abandonner", "Discard"))
                     };

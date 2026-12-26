@@ -78,7 +78,7 @@ Crée le dossier des copies sur le disque.
 
 ## 3. La sauvegarde de nuit
 
-Sur le **PC**, depuis le dossier du Hub :
+Sur le **PC**, depuis le dossier de Git Medulla :
 
 ```sh
 scp outils/forgejo/sauvegarde.sh outils/forgejo/forgejo-sauvegarde.service outils/forgejo/forgejo-sauvegarde.timer COMPTE@SERVEUR:
@@ -157,7 +157,7 @@ sudo chown -R "$USER": ~/essai-forgejo
 4. Y restaure la dernière copie. La clé est demandée : colle celle de ton gestionnaire de mots de passe.
 5. Te donne ces fichiers.
 
-Puis, depuis le dossier du Hub :
+Puis, depuis le dossier de Git Medulla :
 
 ```sh
 bash outils/forgejo/essai-restauration.sh ~/essai-forgejo PSEUDO/PROJET ~/essai-projet

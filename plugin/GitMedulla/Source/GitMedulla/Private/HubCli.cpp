@@ -16,21 +16,24 @@ namespace
 {
 	constexpr int32 Schema = 1;
 
-	/** Le Hub écrit l'emplacement de son programme dans son dossier de réglages, à chaque lancement. */
+	/** Le Hub écrit l'emplacement de son programme dans son dossier de réglages, à chaque lancement. Tant que l'ancien dossier (« UE Hub ») n'a pas pu être repris, il y reste. */
 	FString Program()
 	{
 #if PLATFORM_WINDOWS
-		const FString Settings = FPlatformMisc::GetEnvironmentVariable(TEXT("APPDATA")) / TEXT("UE Hub") / TEXT("config");
+		const FString Config = FPlatformMisc::GetEnvironmentVariable(TEXT("APPDATA"));
+		const FString Settings = Config / TEXT("Git Medulla") / TEXT("config");
+		const FString Former = Config / TEXT("UE Hub") / TEXT("config");
 #else
 		FString Config = FPlatformMisc::GetEnvironmentVariable(TEXT("XDG_CONFIG_HOME"));
 		if (Config.IsEmpty() || FPaths::IsRelative(Config))
 		{
 			Config = FPlatformMisc::GetEnvironmentVariable(TEXT("HOME")) / TEXT(".config");
 		}
-		const FString Settings = Config / TEXT("uehub");
+		const FString Settings = Config / TEXT("gitmedulla");
+		const FString Former = Config / TEXT("uehub");
 #endif
 		FString Path;
-		FFileHelper::LoadFileToString(Path, *(Settings / TEXT("hub-cli.txt")));
+		FFileHelper::LoadFileToString(Path, *((FPaths::DirectoryExists(Settings) ? Settings : Former) / TEXT("hub-cli.txt")));
 		Path.TrimStartAndEndInline();
 		return !Path.IsEmpty() && !FPaths::IsRelative(Path) && FPaths::FileExists(Path) ? Path : FString();
 	}
@@ -49,11 +52,11 @@ namespace
 		const bool bRead = FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Json) && Json.IsValid();
 		if (!bRead || !Json->TryGetNumberField(TEXT("schema"), Format))
 		{
-			return Fail(HUB_TEXT("Le Hub n'a pas répondu. Ouvre-le, puis recommence.", "The Hub did not answer. Open it, then try again."));
+			return Fail(HUB_TEXT("Git Medulla n'a pas répondu. Ouvre-le, puis recommence.", "Git Medulla did not answer. Open it, then try again."));
 		}
 		if (static_cast<int32>(Format) != Schema)
 		{
-			return Fail(HUB_TEXT("Le Hub et son plugin n'ont pas la même version. Réinstalle le plugin depuis le Hub.", "The Hub and its plugin have different versions. Reinstall the plugin from the Hub."));
+			return Fail(HUB_TEXT("Git Medulla et son plugin n'ont pas la même version. Réinstalle le plugin depuis Git Medulla.", "Git Medulla and its plugin have different versions. Reinstall the plugin from Git Medulla."));
 		}
 		FHubAnswer Answer;
 		const TSharedPtr<FJsonObject>* Part = nullptr;
@@ -76,7 +79,7 @@ namespace
 		const FString Cli = Program();
 		if (Cli.IsEmpty())
 		{
-			return Fail(HUB_TEXT("Hub introuvable. Lance-le une fois, puis recommence.", "Hub not found. Start it once, then try again."));
+			return Fail(HUB_TEXT("Git Medulla introuvable. Lance-le une fois, puis recommence.", "Git Medulla not found. Start it once, then try again."));
 		}
 		FString Text;
 		const auto Writer = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Text);

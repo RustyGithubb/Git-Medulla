@@ -101,8 +101,8 @@ fn create(context: &mut Context, dir: &Path, name: &str) -> Result<Option<Overvi
     let cancel = context.finish_anyway();
     // Refusé par Git si la branche vient d'apparaître. Aucun fichier n'est lu ni écrit.
     let done = context
-        .git(&root, Access::Server, &["update-ref", "-m", "UE Hub", &full, &from, &"0".repeat(from.len())])
-        .and_then(|_| context.git(&root, Access::Server, &["symbolic-ref", "-m", "UE Hub", "HEAD", &full]));
+        .git(&root, Access::Server, &["update-ref", "-m", "Git Medulla", &full, &from, &"0".repeat(from.len())])
+        .and_then(|_| context.git(&root, Access::Server, &["symbolic-ref", "-m", "Git Medulla", "HEAD", &full]));
     context.resume(cancel);
     done?;
     Ok(overview(dir)?)
@@ -210,8 +210,8 @@ fn go(context: &Context, git: &Git, root: &Path, name: &str, remote: Option<&str
                 return Ok(());
             };
             match before {
-                Some(old) => context.git(root, Access::Server, &["symbolic-ref", "-m", "UE Hub", "HEAD", &old])?,
-                None => context.git(root, Access::Server, &["update-ref", "--no-deref", "-m", "UE Hub", "HEAD", &way.from])?,
+                Some(old) => context.git(root, Access::Server, &["symbolic-ref", "-m", "Git Medulla", "HEAD", &old])?,
+                None => context.git(root, Access::Server, &["update-ref", "--no-deref", "-m", "Git Medulla", "HEAD", &way.from])?,
             };
             let message = format!("« {} » n'a pas pu être remplacé : un autre programme l'utilise, ou il est protégé en écriture.", stuck.display());
             refuse(message, stuck.display())
@@ -225,7 +225,7 @@ fn go(context: &Context, git: &Git, root: &Path, name: &str, remote: Option<&str
             failure.error.message += " Le projet est resté sur sa branche, comme avant.";
         }
         Err(e) => {
-            failure.error.message += " Le projet est entre deux branches : n'ouvre pas Unreal et clique sur Récupérer, le Hub remettra tout en ordre.";
+            failure.error.message += " Le projet est entre deux branches : n'ouvre pas Unreal et clique sur Récupérer, Git Medulla remettra tout en ordre.";
             failure.error.detail += &format!("\n{}", e.error.detail);
         }
     }

@@ -145,7 +145,7 @@ fn body(ui: &mut egui::Ui, stage: &Stage, engine: &str) {
     match stage {
         Stage::Ask(Plugin::Current) => {
             big(ui, &icons::CHECK, t!("Plugin à jour", "Plugin up to date"));
-            hint(ui, t!("Dans Unreal : menu Hub, en haut de la fenêtre.", "In Unreal: Hub menu, at the top of the window."));
+            hint(ui, t!("Dans Unreal : menu Git Medulla, en haut de la fenêtre.", "In Unreal: Git Medulla menu, at the top of the window."));
         }
         Stage::Ask(state) => {
             let title = if *state == Plugin::Missing {
@@ -177,7 +177,7 @@ fn body(ui: &mut egui::Ui, stage: &Stage, engine: &str) {
         }
         Stage::Done(copies) => {
             big(ui, &icons::CHECK, t!("Plugin installé", "Plugin installed"));
-            hint(ui, t!("Ouvre le projet : le menu Hub est en haut de la fenêtre.", "Open the project: the Hub menu is at the top of the window."));
+            hint(ui, t!("Ouvre le projet : le menu Git Medulla est en haut de la fenêtre.", "Open the project: the Git Medulla menu is at the top of the window."));
             if let Some(dir) = copies {
                 hint(ui, &t!(format!("Copie de l'ancien : {}", dir.display()), format!("Copy of the old one: {}", dir.display())));
             }

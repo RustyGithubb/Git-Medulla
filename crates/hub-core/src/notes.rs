@@ -55,7 +55,7 @@ fn folder(dir: &Path) -> Result<PathBuf> {
     // Un lien reçu avec le projet pourrait mener hors de lui.
     for part in [".hub", FOLDER] {
         if dir.join(part).symlink_metadata().is_ok_and(|m| !m.is_dir()) {
-            return Err(Error::new("Le dossier des notes n'est pas un vrai dossier. Le Hub n'y touche pas.", dir.join(part).display()));
+            return Err(Error::new("Le dossier des notes n'est pas un vrai dossier. Git Medulla n'y touche pas.", dir.join(part).display()));
         }
     }
     Ok(dir.join(FOLDER))

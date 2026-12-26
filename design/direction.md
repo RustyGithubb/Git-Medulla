@@ -1,4 +1,4 @@
-# Direction artistique : UE Hub (nom provisoire)
+# Direction artistique : Git Medulla
 
 ## Intentions
 Un atelier calme : l'interface est grise, les projets apportent la couleur. En un coup d'œil on sait quels projets on a, lesquels ont des changements repérés (savoir lesquels sont à jour attend l'étape 2), et comment les ouvrir.

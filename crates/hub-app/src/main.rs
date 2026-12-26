@@ -25,15 +25,15 @@ mod transition;
 mod verre;
 mod widgets;
 
-/// Nom provisoire.
-const NAME: &str = "UE Hub";
+const NAME: &str = "Git Medulla";
 
 fn main() -> eframe::Result<()> {
+    hub_core::paths::adopt_former();
     let renderer = renderer();
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title(NAME)
-            .with_app_id("ue-hub")
+            .with_app_id("git-medulla")
             .with_inner_size([1280.0, 800.0])
             // 1024 × 640 pixels avec un affichage à 150 %.
             .with_min_inner_size([683.0, 427.0])

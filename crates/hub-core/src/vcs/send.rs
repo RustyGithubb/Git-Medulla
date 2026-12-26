@@ -204,7 +204,7 @@ pub(super) fn save(context: &mut Context, git: &Git, root: &Path, place: &Place,
     let cancel = context.finish_anyway();
     // Refuse si une autre version est arrivée entre-temps.
     let old = from.unwrap_or_else(|| "0".repeat(new.len()));
-    let done = context.git(root, Access::Server, &["update-ref", "-m", "UE Hub", "HEAD", &new, &old]).and_then(|_| {
+    let done = context.git(root, Access::Server, &["update-ref", "-m", "Git Medulla", "HEAD", &new, &old]).and_then(|_| {
         let args = ["reset", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul", "HEAD"];
         context.git_with(root, Access::Write, &args, &[("GIT_LITERAL_PATHSPECS", "1")], list)
     });

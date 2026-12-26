@@ -127,7 +127,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let project = std::path::absolute(dir.path().join("Forêt/Forêt.uproject")).unwrap();
         let request = Request { project, panel: Panel::Reservations, assets: vec!["Content/A.uasset".into()], document: None };
-        assert!(!ask(dir.path(), &request).unwrap(), "aucun Hub ouvert");
+        assert!(!ask(dir.path(), &request).unwrap(), "aucun Git Medulla ouvert");
         let first = Listener::start(dir.path().into(), || {});
         assert_eq!(wait(&first), Some(request.clone()), "lue au lancement");
         let second = Listener::start(dir.path().into(), || {});

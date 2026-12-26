@@ -1,8 +1,8 @@
 using UnrealBuildTool;
 
-public class HubUnreal : ModuleRules
+public class GitMedulla : ModuleRules
 {
-	public HubUnreal(ReadOnlyTargetRules Target) : base(Target)
+	public GitMedulla(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PrivateDependencyModuleNames.AddRange(new string[]

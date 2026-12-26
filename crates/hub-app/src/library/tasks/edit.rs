@@ -241,7 +241,7 @@ fn form(ui: &mut egui::Ui, e: &mut Edit, known: &Known, error: Option<&Error>) -
     });
     if let Some(quit) = e.leaving {
         ui.label(if quit {
-            t!("Quitter le Hub sans enregistrer cette tâche ?", "Quit the Hub without saving this task?")
+            t!("Quitter Git Medulla sans enregistrer cette tâche ?", "Quit Git Medulla without saving this task?")
         } else {
             t!("Fermer sans enregistrer ?", "Close without saving?")
         });

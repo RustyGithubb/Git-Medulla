@@ -49,7 +49,7 @@ struct Fake {
 }
 
 fn hub(agent: ureq::Agent, vault: &Memory, dir: &Path) -> Forgejo {
-    Forgejo { agent, dir: dir.join("UE Hub"), vault: Box::new(vault.clone()) }
+    Forgejo { agent, dir: dir.join("Git Medulla"), vault: Box::new(vault.clone()) }
 }
 
 /// Répond dans l'ordre donné, puis ferme.

@@ -48,7 +48,7 @@ fn taken(path: &Path) -> Error {
 
 /// Chemin de `file` depuis le dossier du projet, s'il est dans `Docs` sans passer par un lien.
 fn inside(uproject: &Path, file: &Path) -> Result<PathBuf> {
-    let refused = || Error::new("Ce document n'est pas dans le dossier Docs du projet. Le Hub n'y touche pas.", file.display());
+    let refused = || Error::new("Ce document n'est pas dans le dossier Docs du projet. Git Medulla n'y touche pas.", file.display());
     let root = uproject.parent().unwrap_or(Path::new(""));
     let docs = docs_dir(root).ok().flatten().ok_or_else(refused)?;
     let rest = file.strip_prefix(&docs).map_err(|_| refused())?;
@@ -71,7 +71,7 @@ pub fn load(uproject: &Path, file: &Path) -> Result<Source> {
     let unreadable = |cause: String| Error::new("Ce document est illisible.", format!("{} : {cause}", file.display()));
     let size = file.metadata().map_err(|e| unreadable(e.to_string()))?.len();
     if size > TEXT_MAX {
-        return Err(Error::new("Texte trop long pour le Hub. Ouvre-le avec une autre application.", format!("{} : {size} octets", file.display())));
+        return Err(Error::new("Texte trop long pour Git Medulla. Ouvre-le avec une autre application.", format!("{} : {size} octets", file.display())));
     }
     if is_missing_lfs(file) {
         return Err(Error::new("Ce document n'est pas encore récupéré. Récupère le projet, puis réessaie.", file.display()));
@@ -125,7 +125,7 @@ pub fn save(uproject: &Path, file: &Path, seen: &Source, text: &str, backups: &P
     }
     let rights = file.metadata().map_err(|e| failed(file, e))?.permissions();
     if rights.readonly() {
-        return Err(Error::new("Ce document est en lecture seule. Le Hub ne l'a pas modifié.", file.display()));
+        return Err(Error::new("Ce document est en lecture seule. Git Medulla ne l'a pas modifié.", file.display()));
     }
     if !seen.kept {
         keep(uproject, &[place], backups)?;
@@ -257,7 +257,7 @@ pub fn delete(uproject: &Path, file: &Path, backups: &Path) -> Result<()> {
 /// Copie une image dans `Docs/Images` et rend son chemin. Déjà dans `Docs`, elle y reste.
 pub fn import_image(uproject: &Path, image: &Path) -> Result<PathBuf> {
     if kind(image) != Some(Kind::Image) {
-        return Err(Error::new("Ce fichier n'est pas une image que le Hub sait montrer.", image.display()));
+        return Err(Error::new("Ce fichier n'est pas une image que Git Medulla sait montrer.", image.display()));
     }
     if inside(uproject, image).is_ok() {
         return Ok(image.to_path_buf());

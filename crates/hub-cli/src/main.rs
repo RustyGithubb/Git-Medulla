@@ -329,10 +329,10 @@ fn receive(project: &Path) -> Result<Value, Refusal> {
     let ready = wait(vcs::prepare(place.clone(), token(), || {})?)?;
     let Some(plan) = ready.plan else { return Ok(json!({ "versions": 0, "files": 0 })) };
     if !plan.conflicts.is_empty() || !plan.in_the_way.is_empty() || !plan.blocked.is_empty() {
-        return refuse("conflict", "Des fichiers ont changé ici et sur le serveur. Choisis lesquels garder dans le Hub.", Some(Panel::Receive));
+        return refuse("conflict", "Des fichiers ont changé ici et sur le serveur. Choisis lesquels garder dans Git Medulla.", Some(Panel::Receive));
     }
     if ready.in_use {
-        return refuse("in_use", "Récupérer remplace des fichiers ouverts dans Unreal. Continue dans le Hub, puis ferme l'éditeur.", Some(Panel::Receive));
+        return refuse("in_use", "Récupérer remplace des fichiers ouverts dans Unreal. Continue dans Git Medulla, puis ferme l'éditeur.", Some(Panel::Receive));
     }
     let done = wait(vcs::receive(place, plan, Default::default(), token(), || {})?)?;
     Ok(json!({ "versions": done.versions, "files": done.files }))
@@ -350,17 +350,17 @@ fn send(project: &Path, dir: &Path, args: &Args) -> Result<Value, Refusal> {
         return Ok(json!({ "files": 0, "received": 0, "released": 0 }));
     }
     if ready.files.iter().any(|f| f.heavy && files.contains(&f.path)) {
-        return refuse("heavy", "Un fichier est trop lourd pour le serveur sans Git LFS. Décide dans le Hub.", Some(Panel::Send));
+        return refuse("heavy", "Un fichier est trop lourd pour le serveur sans Git LFS. Décide dans Git Medulla.", Some(Panel::Send));
     }
     if let Some(plan) = &ready.plan {
         let choice = !plan.conflicts.is_empty() || !plan.in_the_way.is_empty() || !plan.blocked.is_empty();
         if choice || ready.in_use {
-            return refuse("outdated", "Le serveur a des nouveautés à récupérer d'abord. Continue dans le Hub.", Some(Panel::Receive));
+            return refuse("outdated", "Le serveur a des nouveautés à récupérer d'abord. Continue dans Git Medulla.", Some(Panel::Receive));
         }
     }
     let known = wait(vcs::reservations(dir, token(), || {})?)?;
     if let Some(r) = known.list.iter().find(|r| !r.mine && files.contains(&r.path)) {
-        return refuse("taken", format!("« {} » est réservé par {}. Décide dans le Hub.", r.path.display(), owner(r)), Some(Panel::Send));
+        return refuse("taken", format!("« {} » est réservé par {}. Décide dans Git Medulla.", r.path.display(), owner(r)), Some(Panel::Send));
     }
     let done = wait(vcs::send(place, Order { files: files.clone(), message: args.message.clone() }, token(), || {})?)?;
     let mut data = json!({ "files": done.files, "received": done.received, "released": 0 });
@@ -395,16 +395,16 @@ fn open(project: &Path, dir: &Path, args: &Args) -> Result<Value, Refusal> {
     let request = Request { project: project.to_path_buf(), panel: args.panel.unwrap_or(Panel::Project), assets: inside(dir, &args.files)?, document };
     let config = paths::config_file()?;
     let settings = config.parent().unwrap_or(&config);
-    let fail = |e: std::io::Error| Error::new("Le Hub n'a pas pu s'ouvrir. Lance-le, puis recommence.", e);
+    let fail = |e: std::io::Error| Error::new("Git Medulla n'a pas pu s'ouvrir. Lance-le, puis recommence.", e);
     let already = handoff::ask(settings, &request).map_err(fail)?;
     if !already {
-        let hub = std::env::current_exe().map_err(fail)?.with_file_name(if cfg!(windows) { "ue-hub.exe" } else { "ue-hub" });
+        let hub = std::env::current_exe().map_err(fail)?.with_file_name(if cfg!(windows) { "git-medulla.exe" } else { "git-medulla" });
         let mut command = Command::new(&hub);
         command.current_dir(settings).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         // Unreal peut se fermer sans emporter le Hub.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        command.spawn().map_err(|e| Error::new("Le Hub n'a pas pu s'ouvrir. Lance-le, puis recommence.", format!("{} : {e}", hub.display())))?;
+        command.spawn().map_err(|e| Error::new("Git Medulla n'a pas pu s'ouvrir. Lance-le, puis recommence.", format!("{} : {e}", hub.display())))?;
     }
     Ok(json!({ "started": !already, "document": found }))
 }

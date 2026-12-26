@@ -87,12 +87,12 @@ impl Config {
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Loaded { config: Config::default(), warning: None }),
-            Err(e) => return Err(Error::new("Impossible de lire les réglages du Hub. Vérifie les droits du fichier.", format!("{} : {e}", path.display()))),
+            Err(e) => return Err(Error::new("Impossible de lire les réglages de Git Medulla. Vérifie les droits du fichier.", format!("{} : {e}", path.display()))),
         };
         let cause = match parse(&bytes) {
             Ok(Parsed::TooRecent(schema)) => {
                 return Err(Error::new(
-                    "Ces réglages viennent d'une version plus récente du Hub. Mets le Hub à jour.",
+                    "Ces réglages viennent d'une version plus récente de Git Medulla. Mets Git Medulla à jour.",
                     format!("{} : schema {schema} (connu : {SCHEMA})", path.display()),
                 ));
             }
@@ -100,10 +100,13 @@ impl Config {
             Err(e) => e,
         };
         let copy = set_aside(path).map_err(|e| {
-            Error::new("Les réglages du Hub sont illisibles et n'ont pas pu être mis de côté. Déplace le fichier, puis relance.", format!("{} : {cause} ; {e}", path.display()))
+            Error::new(
+                "Les réglages de Git Medulla sont illisibles et n'ont pas pu être mis de côté. Déplace le fichier, puis relance.",
+                format!("{} : {cause} ; {e}", path.display()),
+            )
         })?;
         let warning = Error::new(
-            format!("Les réglages du Hub étaient illisibles : ils sont remis à zéro. L'ancien fichier est conservé dans {}.", copy.display()),
+            format!("Les réglages de Git Medulla étaient illisibles : ils sont remis à zéro. L'ancien fichier est conservé dans {}.", copy.display()),
             format!("{} : {cause}", path.display()),
         );
         Ok(Loaded { config: Config::default(), warning: Some(warning) })
@@ -111,7 +114,7 @@ impl Config {
 
     pub fn save(&self, path: &Path) -> Result<()> {
         let fail = |detail: String| {
-            Error::new("Impossible d'enregistrer les réglages du Hub. Vérifie l'espace disque et les droits du dossier.", format!("{} : {detail}", path.display()))
+            Error::new("Impossible d'enregistrer les réglages de Git Medulla. Vérifie l'espace disque et les droits du dossier.", format!("{} : {detail}", path.display()))
         };
         let text = toml::to_string_pretty(self).map_err(|e| fail(e.to_string()))?;
         paths::write_atomic(path, text.as_bytes()).map_err(|e| fail(e.to_string()))

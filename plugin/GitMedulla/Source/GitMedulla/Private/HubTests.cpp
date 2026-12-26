@@ -11,7 +11,7 @@ bool FHubMenusTest::RunTest(const FString&)
 {
 	UToolMenus* All = UToolMenus::Get();
 	UToolMenu* Main = All->ExtendMenu("LevelEditor.MainMenu");
-	TestNotNull(TEXT("menu Hub"), Main->FindSection("Hub"));
+	TestNotNull(TEXT("menu Git Medulla"), Main->FindSection("Hub"));
 	UToolMenu* Bar = All->ExtendMenu("LevelEditor.StatusBar.ToolBar");
 	TestNotNull(TEXT("état du projet"), Bar->FindSection("Hub"));
 	UToolMenu* Asset = All->ExtendMenu("ContentBrowser.AssetContextMenu");

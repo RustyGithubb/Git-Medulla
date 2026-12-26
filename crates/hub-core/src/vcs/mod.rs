@@ -1,6 +1,6 @@
 //! État Git d'un projet, en lecture seule et sans réseau, et opérations longues avec le serveur.
 
-mod backup;
+pub(crate) mod backup;
 mod branches;
 mod clone;
 mod git;

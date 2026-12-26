@@ -25,7 +25,7 @@
 
 namespace
 {
-	const FName Owner = TEXT("HubUnreal");
+	const FName Owner = TEXT("GitMedulla");
 	/** Lecture sur le disque, puis demande au serveur. */
 	constexpr double LocalSeconds = 120;
 	constexpr double ServerSeconds = 600;
@@ -37,7 +37,7 @@ namespace
 	};
 }
 
-class FHubUnrealModule : public IModuleInterface
+class FGitMedullaModule : public IModuleInterface
 {
 public:
 	virtual void StartupModule() override
@@ -46,8 +46,8 @@ public:
 		{
 			return;
 		}
-		UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FHubUnrealModule::Menus));
-		Ticker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FHubUnrealModule::Tick), 5.0f);
+		UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FGitMedullaModule::Menus));
+		Ticker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FGitMedullaModule::Tick), 5.0f);
 	}
 
 	virtual void ShutdownModule() override
@@ -229,7 +229,7 @@ private:
 		Info.ExpireDuration = bOk ? 4.0f : 10.0f;
 		if (!Panel.IsEmpty())
 		{
-			Info.HyperlinkText = HUB_TEXT("Continuer dans le Hub", "Continue in the Hub");
+			Info.HyperlinkText = HUB_TEXT("Continuer dans Git Medulla", "Continue in Git Medulla");
 			Info.Hyperlink = FSimpleDelegate::CreateLambda([this, Weak = TWeakPtr<bool>(Alive), Panel]
 			{
 				if (Weak.IsValid())
@@ -323,7 +323,7 @@ private:
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 13, 0)
 					[
-						SNew(SButton).Text(HUB_TEXT("Choisir les fichiers dans le Hub", "Choose the files in the Hub")).OnClicked_Lambda([this, Close]
+						SNew(SButton).Text(HUB_TEXT("Choisir les fichiers dans Git Medulla", "Choose the files in Git Medulla")).OnClicked_Lambda([this, Close]
 						{
 							Close();
 							Open(TEXT("--panel send"));
@@ -341,7 +341,7 @@ private:
 							FHubDemand Demand{ TEXT("send"), Mine > 0 && Free->IsChecked() ? TEXT("--release") : TEXT("") };
 							Demand.Message = Message->GetText().ToString();
 							Close();
-							Start(HUB_TEXT("Envoi…", "Sending…"), MoveTemp(Demand), &FHubUnrealModule::Sent);
+							Start(HUB_TEXT("Envoi…", "Sending…"), MoveTemp(Demand), &FGitMedullaModule::Sent);
 							return FReply::Handled();
 						})
 					]
@@ -377,16 +377,16 @@ private:
 	{
 		FToolMenuOwnerScoped Scope(Owner);
 		UToolMenus* All = UToolMenus::Get();
-		All->ExtendMenu("LevelEditor.MainMenu")->AddSection("Hub").AddSubMenu("Hub", HUB_TEXT("Hub", "Hub"), HUB_TEXT("Travailler en équipe avec le Hub", "Work as a team with the Hub"),
-			FNewToolMenuDelegate::CreateRaw(this, &FHubUnrealModule::Fill));
+		All->ExtendMenu("LevelEditor.MainMenu")->AddSection("Hub").AddSubMenu("Hub", HUB_TEXT("Git Medulla", "Git Medulla"), HUB_TEXT("Travailler en équipe avec Git Medulla", "Work as a team with Git Medulla"),
+			FNewToolMenuDelegate::CreateRaw(this, &FGitMedullaModule::Fill));
 
 		FToolMenuSection& Bar = All->ExtendMenu("LevelEditor.StatusBar.ToolBar")->AddSection("Hub");
 		Bar.AddEntry(FToolMenuEntry::InitComboButton(
-			"Hub", FUIAction(), FNewToolMenuDelegate::CreateRaw(this, &FHubUnrealModule::Fill),
-			TAttribute<FText>::CreateRaw(this, &FHubUnrealModule::Label), TAttribute<FText>::CreateRaw(this, &FHubUnrealModule::Tip),
+			"Hub", FUIAction(), FNewToolMenuDelegate::CreateRaw(this, &FGitMedullaModule::Fill),
+			TAttribute<FText>::CreateRaw(this, &FGitMedullaModule::Label), TAttribute<FText>::CreateRaw(this, &FGitMedullaModule::Tip),
 			FSlateIcon(FAppStyle::GetAppStyleSetName(), "SourceControl.StatusIcon.On")));
 
-		All->ExtendMenu("ContentBrowser.AssetContextMenu")->AddDynamicSection("Hub", FNewToolMenuDelegate::CreateRaw(this, &FHubUnrealModule::FillAsset));
+		All->ExtendMenu("ContentBrowser.AssetContextMenu")->AddDynamicSection("Hub", FNewToolMenuDelegate::CreateRaw(this, &FGitMedullaModule::FillAsset));
 	}
 
 	FText Label() const
@@ -397,9 +397,9 @@ private:
 		}
 		if (!bKnown || !bGit)
 		{
-			return HUB_TEXT("Hub", "Hub");
+			return HUB_TEXT("Git Medulla", "Git Medulla");
 		}
-		FString Text = TEXT("Hub");
+		FString Text = TEXT("Git Medulla");
 		if (Changes > 0)
 		{
 			Text += FString::Printf(TEXT("  ↑%d"), Changes);
@@ -419,7 +419,7 @@ private:
 		}
 		if (!bGit)
 		{
-			return HUB_TEXT("Ce projet n'est pas encore partagé : ouvre le Hub pour le préparer", "This project is not shared yet: open the Hub to set it up");
+			return HUB_TEXT("Ce projet n'est pas encore partagé : ouvre Git Medulla pour le préparer", "This project is not shared yet: open Git Medulla to set it up");
 		}
 		const FText State = FText::Format(HUB_TEXT("Fichiers à envoyer : {0}\nVersions à récupérer : {1}\nAssets réservés par toi : {2}", "Files to send: {0}\nVersions to get: {1}\nAssets you reserved: {2}"), Changes, Behind, Mine);
 		return bOffline ? FText::Format(HUB_TEXT("{0}\nServeur injoignable", "{0}\nServer unreachable"), State) : State;
@@ -427,21 +427,21 @@ private:
 
 	void Fill(UToolMenu* Menu)
 	{
-		const FCanExecuteAction Idle = FCanExecuteAction::CreateRaw(this, &FHubUnrealModule::Free);
+		const FCanExecuteAction Idle = FCanExecuteAction::CreateRaw(this, &FGitMedullaModule::Free);
 		FToolMenuSection& Section = Menu->AddSection("HubActions");
 		const auto Add = [&Section](FName Name, const FText& Label, const FText& Tip, const TCHAR* Icon, FUIAction Action)
 		{
 			Section.AddMenuEntry(Name, Label, Tip, FSlateIcon(FAppStyle::GetAppStyleSetName(), Icon), Action);
 		};
-		Add("Receive", HUB_TEXT("Récupérer", "Get"), HUB_TEXT("Voir les nouveautés dans le Hub. Unreal devra être fermé pour les mettre en place.", "See what is new in the Hub. Unreal must be closed to put it in place."),
+		Add("Receive", HUB_TEXT("Récupérer", "Get"), HUB_TEXT("Voir les nouveautés dans Git Medulla. Unreal devra être fermé pour les mettre en place.", "See what is new in Git Medulla. Unreal must be closed to put it in place."),
 			TEXT("Icons.Import"), FUIAction(FExecuteAction::CreateLambda([this] { Open(TEXT("--panel receive")); })));
 		Add("Send", HUB_TEXT("Envoyer…", "Send…"), HUB_TEXT("Enregistrer, puis envoyer les changements à l'équipe", "Save, then send the changes to the team"),
-			TEXT("Icons.Export"), FUIAction(FExecuteAction::CreateRaw(this, &FHubUnrealModule::Send), Idle));
+			TEXT("Icons.Export"), FUIAction(FExecuteAction::CreateRaw(this, &FGitMedullaModule::Send), Idle));
 		Add("Reserve", HUB_TEXT("Réservations", "Reservations"), HUB_TEXT("Voir qui travaille sur quoi", "See who works on what"),
 			TEXT("Icons.Lock"), FUIAction(FExecuteAction::CreateLambda([this] { Open(TEXT("--panel reservations")); })));
 		Add("Refresh", HUB_TEXT("Vérifier le serveur", "Check the server"), Tip(),
 			TEXT("Icons.Refresh"), FUIAction(FExecuteAction::CreateLambda([this] { Refresh(true); }), Idle));
-		Add("Open", HUB_TEXT("Ouvrir le Hub", "Open the Hub"), HUB_TEXT("Aller sur la page de ce projet", "Go to this project's page"),
+		Add("Open", HUB_TEXT("Ouvrir Git Medulla", "Open Git Medulla"), HUB_TEXT("Aller sur la page de ce projet", "Go to this project's page"),
 			TEXT("Icons.OpenInBrowser"), FUIAction(FExecuteAction::CreateLambda([this] { Open(TEXT("")); })));
 	}
 
@@ -486,8 +486,8 @@ private:
 				Others.AddUnique(B->Who);
 			}
 		}
-		FToolMenuSection& Section = Menu->AddSection("Hub", HUB_TEXT("Hub", "Hub"));
-		const FCanExecuteAction Idle = FCanExecuteAction::CreateRaw(this, &FHubUnrealModule::Free);
+		FToolMenuSection& Section = Menu->AddSection("Hub", HUB_TEXT("Git Medulla", "Git Medulla"));
+		const FCanExecuteAction Idle = FCanExecuteAction::CreateRaw(this, &FGitMedullaModule::Free);
 		const auto Icon = [](const TCHAR* Name) { return FSlateIcon(FAppStyle::GetAppStyleSetName(), Name); };
 		if (bTeam && !ToReserve.IsEmpty())
 		{
@@ -502,7 +502,7 @@ private:
 		}
 		if (!Others.IsEmpty())
 		{
-			Section.AddMenuEntry("HubTaken", FText::Format(HUB_TEXT("Réservé par {0}", "Reserved by {0}"), FText::FromString(FString::Join(Others, TEXT(", ")))), HUB_TEXT("Voir les réservations dans le Hub", "See the reservations in the Hub"), Icon(TEXT("Icons.Lock")),
+			Section.AddMenuEntry("HubTaken", FText::Format(HUB_TEXT("Réservé par {0}", "Reserved by {0}"), FText::FromString(FString::Join(Others, TEXT(", ")))), HUB_TEXT("Voir les réservations dans Git Medulla", "See the reservations in Git Medulla"), Icon(TEXT("Icons.Lock")),
 				FUIAction(FExecuteAction::CreateLambda([this] { Open(TEXT("--panel reservations")); })));
 		}
 		if (Context->SelectedAssets.Num() == 1)
@@ -514,4 +514,4 @@ private:
 	}
 };
 
-IMPLEMENT_MODULE(FHubUnrealModule, HubUnreal)
+IMPLEMENT_MODULE(FGitMedullaModule, GitMedulla)

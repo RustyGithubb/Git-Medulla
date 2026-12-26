@@ -258,7 +258,7 @@ fn merged(git: &Git, plan: &Plan, choose: &dyn Fn(&Path) -> Choice) -> Result<(S
     let too_hard = |detail: String| Failure {
         kind: Kind::Other,
         error: Error::new(
-            "Un dossier d'ici et un fichier du serveur portent le même nom. Le Hub ne sait pas les départager : renomme l'un des deux avec un autre outil Git.",
+            "Un dossier d'ici et un fichier du serveur portent le même nom. Git Medulla ne sait pas les départager : renomme l'un des deux avec un autre outil Git.",
             detail,
         ),
     };
@@ -487,7 +487,7 @@ pub(super) fn lock(context: &mut Context, git: &Git) -> Result<(), Failure> {
     let path = git::git_path(git, "uehub-verrou")?;
     let file = std::fs::File::options().create(true).truncate(false).read(true).write(true).open(&path).map_err(|e| Failure::from_io(e, "verrou"))?;
     match file.try_lock() {
-        Err(std::fs::TryLockError::WouldBlock) => return Err(Failure::new(Kind::Busy, "projet tenu par un autre Hub")),
+        Err(std::fs::TryLockError::WouldBlock) => return Err(Failure::new(Kind::Busy, "projet tenu par un autre Git Medulla")),
         // Disque réseau sans verrou : le Hub reste protégé contre lui-même.
         Ok(()) | Err(std::fs::TryLockError::Error(_)) => context.lock = Some(file),
     }
@@ -610,7 +610,7 @@ fn apply(context: &Context, git: &Git, root: &Path, place: &Place, work: &Work, 
             };
         }
         Err(e) => {
-            failure.error.message += " Le projet est à moitié mis à jour : n'ouvre pas Unreal et réessaie, le Hub remettra tout en ordre.";
+            failure.error.message += " Le projet est à moitié mis à jour : n'ouvre pas Unreal et réessaie, Git Medulla remettra tout en ordre.";
             failure.error.detail += &format!("\n{}", e.error.detail);
             if let Some(dir) = &trace.backup {
                 failure.error.detail += &format!("\nCopies de secours : {}", dir.display());

@@ -1,8 +1,8 @@
-//! UE Hub (nom provisoire) : jetons de la direction artistique.
+//! Git Medulla : jetons de la direction artistique.
 //!
 //! Même format que WorkTable (`src/theme.rs` : `Palette` en `u32` hexadécimal, lue par `BG()`,
 //! `TEXT()`…). Les sources sont relatives à `WorkTable/src/`. `REPRIS` : valeur identique ;
-//! `NOUVEAU` : propre au Hub. Contrastes calculés par `design/contraste.py` (WCAG 2.x).
+//! `NOUVEAU` : propre à Git Medulla. Contrastes calculés par `design/contraste.py` (WCAG 2.x).
 
 // --- Couleurs -------------------------------------------------------------------------------
 
@@ -18,7 +18,7 @@ pub struct Palette {
     pub accent: u32,
 }
 
-/// Thème par défaut du Hub.
+/// Thème par défaut de Git Medulla.
 pub const MONOCHROME: Palette = Palette {
     bg: 0x0E0E0E,         // REPRIS theme.rs:83
     surface: 0x161616,    // REPRIS theme.rs:83
@@ -136,7 +136,7 @@ pub const PAGE_SPINNER_DELAY_S: f32 = 0.2;
 pub const READER_PAPER_META: u32 = 0x555555; // texte sur DOC_PAPER, 6,7:1
 pub const READER_ZOOM: (f32, f32, f32) = (0.5, 4.0, 0.25); // (min, max, pas)
 
-// NOUVEAU, propres au Hub.
+// NOUVEAU, propres à Git Medulla.
 // Bibliothèque en étagères.
 pub const SHELF_GAP: f32 = 6.0; // entre deux étagères
 pub const SHELF_HEADER_H: f32 = 28.0;

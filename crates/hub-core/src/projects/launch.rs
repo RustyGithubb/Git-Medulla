@@ -55,7 +55,7 @@ pub fn open_folder(dir: &Path) -> Result<Child> {
 /// sont acceptés : un script ou un programme serait exécuté.
 pub fn open_document(file: &Path) -> Result<Child> {
     if documents::kind(file).is_none() {
-        return Err(Error::new("Le Hub n'ouvre que des documents.", format!("{} : format refusé", file.display())));
+        return Err(Error::new("Git Medulla n'ouvre que des documents.", format!("{} : format refusé", file.display())));
     }
     if !file.is_file() {
         return Err(Error::new("Ce document n'est plus à cet endroit.", format!("{} : fichier absent", file.display())));

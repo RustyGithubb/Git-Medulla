@@ -98,7 +98,7 @@ const PDF_MAX: u64 = 512 << 20;
 /// Un PDF sans page est une erreur : un fichier coupé en route s'ouvre ainsi.
 pub fn open_pdf(file: &Path) -> Result<Pdf, String> {
     if file.metadata().map_err(unreadable)?.len() > PDF_MAX {
-        return Err(t!("PDF trop gros pour le Hub", "PDF too large for the Hub").to_owned());
+        return Err(t!("PDF trop gros pour Git Medulla", "PDF too large for Git Medulla").to_owned());
     }
     let pdf = Pdf::new(std::fs::read(file).map_err(unreadable)?).map_err(|e| match e {
         LoadPdfError::Decryption(_) => t!("Protégé par un mot de passe", "Password protected").to_owned(),
@@ -188,7 +188,7 @@ pub fn picture_inside(file: &Path, root: &Path, max: u32) -> Result<Picture, Str
 }
 
 fn too_long() -> String {
-    t!("Texte trop long pour le Hub", "Text too long for the Hub").to_owned()
+    t!("Texte trop long pour Git Medulla", "Text too long for Git Medulla").to_owned()
 }
 
 /// `root` : dossier du projet.

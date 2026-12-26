@@ -2,7 +2,7 @@
 
 La disponibilité de ces noms n'est **pas vérifiée** (marques, dépôts GitHub, crates.io, domaines, winget).
 
-« UE Hub » reste le nom temporaire. Pour la publication, éviter « UE » et « Unreal » dans le nom : ce sont des marques d'Epic, et le nom ferait croire à un produit officiel (point à vérifier).
+**Nom retenu : Git Medulla.** Les propositions ci-dessous restent pour l'icône. Éviter « UE » et « Unreal » dans le nom : ce sont des marques d'Epic, et le nom ferait croire à un produit officiel (point à vérifier).
 
 | Nom | Idée | Icône (16 px, `currentColor`) | Pour | Contre |
 |---|---|---|---|---|

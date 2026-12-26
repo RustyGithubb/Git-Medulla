@@ -41,7 +41,7 @@ pub(super) fn link_above(root: &Path, file: &Path) -> Option<PathBuf> {
 }
 
 /// Copie un fichier, ou un lien sans le suivre.
-pub(super) fn copy_one(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn copy_one(from: &Path, to: &Path) -> io::Result<()> {
     if from.symlink_metadata()?.is_symlink() {
         let target = std::fs::read_link(from)?;
         #[cfg(unix)]
