@@ -18,6 +18,12 @@ pub(in crate::vcs) fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
+/// Adresse d'un dossier de cette machine.
+pub(in crate::vcs) fn address(dir: &Path) -> String {
+    let path = dir.display().to_string().replace('\\', "/");
+    if path.starts_with('/') { format!("file://{path}") } else { format!("file:///{path}") }
+}
+
 fn repo() -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("Forêt d'hiver");
@@ -138,7 +144,9 @@ fn les_enfants_de_git_sont_arretes() {
     op.cancel();
     assert_eq!(wait(&mut op).unwrap_err().kind, Kind::Cancelled);
     // Un programme arrêté reste visible jusqu'à ce que le système le range.
-    while rustix::process::test_kill_process(pid).is_ok() {
+    // Dans un conteneur, personne ne le range : son état « Z » suffit.
+    let gone = || std::fs::read_to_string(format!("/proc/{}/stat", pid.as_raw_nonzero())).is_ok_and(|s| s.contains(") Z "));
+    while rustix::process::test_kill_process(pid).is_ok() && !gone() {
         assert!(Instant::now() < end, "programme encore en vie");
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -157,7 +165,7 @@ fn serveur_coupe_donne_hors_ligne_sans_montrer_le_jeton() {
 fn seules_les_adresses_https_et_ssh_sont_permises() {
     let (tmp, dir) = repo();
     let mark = tmp.path().join("lance");
-    for url in [format!("file://{}", dir.display()), "http://127.0.0.1:1/a".into(), "git://127.0.0.1/a".into(), format!("ext::touch {}", mark.display())] {
+    for url in [address(&dir), "http://127.0.0.1:1/a".into(), "git://127.0.0.1/a".into(), format!("ext::touch {}", mark.display())] {
         let e = run(&dir, Access::Server, "https:ssh", &["fetch", &url]).unwrap_err();
         assert!(e.error.detail.contains("not allowed"), "{e:?}");
     }

@@ -1,8 +1,7 @@
 //! Image de projet vue à travers un verre dépoli, derrière les projets récents et la page d'un projet.
 //! Elle est transparente : la teinte de fond de l'app reste dessous, et le texte lisible dessus.
 
-use eframe::egui::epaint::Vertex;
-use eframe::egui::{Color32, ColorImage, Mesh, Rect, TextureId, pos2, vec2};
+use eframe::egui::{self, Color32, ColorImage, Mesh, Rect, TextureId, pos2};
 
 /// Présence du verre sur le fond, la même partout.
 const STRENGTH: f32 = 0.44;
@@ -13,30 +12,71 @@ const BLUR: f32 = 0.022;
 /// Éclat du reflet qui traverse le verre, ajouté à la lumière (0 à 255).
 const SHEEN: f32 = 30.0;
 
+/// Le quart en bas à gauche est complet ; au-delà, l'image s'efface vers la teinte de fond.
+const FULL: f32 = 0.5;
+/// Fin du dégradé, en part de l'espace qui reste après ce quart.
+const FADE: f32 = 2.0 / 3.0;
 /// Force du grain du verre dépoli.
 const GRAIN: f32 = 0.014;
 
-/// Image posée sur `area`, limitée aux coins arrondis de la fenêtre. `fade` : hauteur du fondu en haut et en bas.
-pub fn mesh(texture: TextureId, area: Rect, uv: Rect, window: Rect, corner: f32, fade: f32, opacity: f32) -> Mesh {
-    // Des rangées serrées suivent le fondu et l'arrondi.
-    const STEP: f32 = 3.0;
-    let rows = (area.height() / STEP).ceil().clamp(1.0, 2000.0) as u32;
+/// Présence de l'image, de 0 à 1. `x` depuis la gauche et `y` depuis le bas, en part de la fenêtre.
+fn presence(x: f32, y: f32) -> f32 {
+    let past = |p: f32| ((p - FULL) / ((1.0 - FULL) * FADE)).max(0.0);
+    1.0 - smooth(0.0, 1.0, past(x).hypot(past(y)))
+}
+
+/// Image posée sur la fenêtre, avec son dégradé. `corner` : arrondi en bas à gauche, le seul coin qu'elle touche.
+pub fn mesh(texture: TextureId, window: Rect, uv: Rect, corner: f32, opacity: f32) -> Mesh {
+    const STEPS: u32 = 24;
+    let steps = |n: u32| (0..=n).map(move |i| i as f32 / n as f32);
+    let fade = || steps(STEPS).map(|t| FULL + (1.0 - FULL) * FADE * t);
+    // Des rangées serrées suivent l'arrondi.
+    let round = corner.min(window.height() * FULL * 0.5).max(0.0);
+    let rows: Vec<f32> = steps(12).map(|t| t * round / window.height().max(1.0)).chain(fade()).collect();
+    let columns: Vec<f32> = std::iter::once(0.0).chain(fade()).collect();
     let mut mesh = Mesh::with_texture(texture);
-    for row in 0..=rows {
-        let down = row as f32 / rows as f32;
-        let y = area.top() + down * area.height();
-        let edge = (y - area.top()).min(area.bottom() - y);
-        let presence = if fade > 0.0 { smooth(0.0, fade, edge) } else { 1.0 };
-        let near = (y - window.top()).min(window.bottom() - y).clamp(0.0, corner);
-        let inset = corner - (corner.powi(2) - (corner - near).powi(2)).max(0.0).sqrt();
-        for x in [area.left().max(window.left() + inset), area.right().min(window.right() - inset)] {
-            let place = vec2((x - area.left()) / area.width().max(1.0), down);
-            mesh.vertices.push(Vertex { pos: pos2(x, y), uv: uv.min + place * uv.size(), color: Color32::from_white_alpha((255.0 * opacity * presence).round() as u8) });
+    for y in &rows {
+        let up = y * window.height();
+        let inset = if up < round { round - (round.powi(2) - (round - up).powi(2)).max(0.0).sqrt() } else { 0.0 };
+        for x in &columns {
+            let at = pos2(window.left() + (x * window.width()).max(inset), window.bottom() - up);
+            let place = (at - window.min) / window.size();
+            let alpha = (255.0 * opacity * presence(*x, *y)).round() as u8;
+            mesh.vertices.push(eframe::egui::epaint::Vertex { pos: at, uv: uv.min + place * uv.size(), color: Color32::from_white_alpha(alpha) });
         }
-        if row > 0 {
-            let i = 2 * row;
-            mesh.add_triangle(i - 2, i - 1, i);
-            mesh.add_triangle(i - 1, i, i + 1);
+    }
+    let wide = columns.len() as u32;
+    for row in 0..rows.len() as u32 - 1 {
+        for i in (row * wide..).take(columns.len() - 1) {
+            mesh.add_triangle(i, i + 1, i + wide);
+            mesh.add_triangle(i + 1, i + wide, i + wide + 1);
+        }
+    }
+    mesh
+}
+
+/// Image posée sur `area`, qui s'efface vers ses quatre bords sur `fade` points.
+pub fn soft(texture: TextureId, area: Rect, uv: Rect, fade: f32, opacity: f32) -> Mesh {
+    const STEPS: usize = 8;
+    // Serré dans les bords, une seule case au milieu.
+    let cuts = |from: f32, to: f32| -> Vec<(f32, f32)> {
+        let fade = fade.min((to - from) / 2.0);
+        let edge = (0..=STEPS).map(|i| i as f32 / STEPS as f32);
+        let near = edge.clone().map(|t| (from + fade * t, smooth(0.0, 1.0, t)));
+        near.chain(edge.rev().map(|t| (to - fade * t, smooth(0.0, 1.0, t)))).collect()
+    };
+    let (columns, rows) = (cuts(area.left(), area.right()), cuts(area.top(), area.bottom()));
+    let mut mesh = Mesh::with_texture(texture);
+    for (j, (y, down)) in rows.iter().enumerate() {
+        for (i, (x, across)) in columns.iter().enumerate() {
+            let place = (pos2(*x, *y) - area.min) / area.size().max(egui::Vec2::splat(1.0));
+            let color = Color32::from_white_alpha((255.0 * opacity * down * across).round() as u8);
+            mesh.vertices.push(egui::epaint::Vertex { pos: pos2(*x, *y), uv: uv.min + place * uv.size(), color });
+            if i > 0 && j > 0 {
+                let (here, wide) = ((j * columns.len() + i) as u32, columns.len() as u32);
+                mesh.add_triangle(here - wide - 1, here - wide, here - 1);
+                mesh.add_triangle(here - wide, here - 1, here);
+            }
         }
     }
     mesh
@@ -114,19 +154,29 @@ mod tests {
     }
 
     #[test]
-    fn bande_fondue_en_haut_et_en_bas_dans_la_fenetre() {
-        let window = Rect::from_min_size(pos2(10.0, 20.0), vec2(900.0, 600.0));
-        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        let band = Rect::from_min_size(pos2(10.0, 200.0), vec2(900.0, 300.0));
-        let m = mesh(TextureId::default(), band, whole, window, 13.0, 34.0, 1.0);
-        assert!(m.is_valid() && m.vertices.iter().all(|v| band.contains(v.pos)));
-        let alpha = |y: f32| m.vertices.iter().min_by(|a, b| (a.pos.y - y).abs().total_cmp(&(b.pos.y - y).abs())).unwrap().color.a();
-        assert_eq!((alpha(200.0), alpha(350.0), alpha(500.0)), (0, 255, 0));
+    fn complet_en_bas_a_gauche_puis_efface_aux_deux_tiers() {
+        let end = 0.5 + 0.5 * 2.0 / 3.0;
+        for p in [(0.0, 0.0), (0.5, 0.5), (0.5, 0.0), (0.0, 0.5)] {
+            assert_eq!(presence(p.0, p.1), 1.0, "{p:?}");
+        }
+        for p in [(end + 0.001, 0.0), (0.0, end + 0.001), (1.0, 1.0)] {
+            assert_eq!(presence(p.0, p.1), 0.0, "{p:?}");
+        }
+        assert!((presence((0.5 + end) / 2.0, 0.2) - 0.5).abs() < 0.01);
+        let window = Rect::from_min_size(pos2(10.0, 20.0), eframe::egui::vec2(900.0, 600.0));
+        let m = mesh(TextureId::default(), window, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), 13.0, 1.0);
+        assert!(m.is_valid() && m.vertices.iter().all(|v| window.contains(v.pos)));
+    }
 
-        // Toute la fenêtre : pleine partout, et les coins restent vides.
-        let m = mesh(TextureId::default(), window, whole, window, 13.0, 0.0, 1.0);
-        assert!(m.vertices.iter().all(|v| v.color.a() == 255 && window.contains(v.pos)));
-        assert_eq!((m.vertices[0].pos.x, m.vertices[1].pos.x), (23.0, 897.0));
+    #[test]
+    fn efface_vers_les_quatre_bords() {
+        let area = Rect::from_min_max(pos2(10.0, 20.0), pos2(910.0, 320.0));
+        let m = soft(TextureId::default(), area, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), 40.0, 1.0);
+        assert!(m.is_valid());
+        for v in &m.vertices {
+            let edge = (v.pos.x - 10.0).min(910.0 - v.pos.x).min(v.pos.y - 20.0).min(320.0 - v.pos.y);
+            assert!(edge >= 0.0 && (edge > 0.0 || v.color.a() == 0) && (edge < 40.0 || v.color.a() == 255), "{:?}", v.pos);
+        }
     }
 
     #[test]

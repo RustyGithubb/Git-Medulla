@@ -209,7 +209,7 @@ mod tests {
         let c = content(&t.mine.join("Sous"), &id).unwrap();
         assert_eq!(c.changes.iter().map(|c| (c.path.to_str().unwrap(), c.size)).collect::<Vec<_>>(), [("Sous/notes.txt", Some(9)), ("notes.txt", Some(22))]);
 
-        let from = format!("file://{}", t.tmp.path().join("serveur").display());
+        let from = super::super::operation::tests::address(&t.tmp.path().join("serveur"));
         git(t.tmp.path(), &["clone", "-q", "--depth=1", "--branch=main", &from, "court"]);
         let c = content(&t.tmp.path().join("court"), &id).unwrap();
         assert!(c.alone && c.changes.is_empty() && c.message == "deux");

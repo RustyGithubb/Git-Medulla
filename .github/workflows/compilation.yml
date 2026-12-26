@@ -63,8 +63,11 @@ jobs:
         # Les échecs sont repris en haut de la page de l'exécution.
         run: |
           cargo test --color never --locked --no-fail-fast 2>&1 | tee tests.log && exit 0
-          text=$(grep -aE -A8 'panicked at|^error' tests.log | tr -d '\r' | head -c 30000 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g') || true
-          echo "::error title=Tests en échec::$text"
+          # Les noms d'abord, puis les causes, en morceaux : GitHub coupe les longs messages.
+          { grep -aE '\.\.\. FAILED' tests.log; grep -aE -A4 'panicked at|^error' tests.log; } | tr -d '\r' | cut -c1-300 | sed 's/%/%25/g' | split -C 3500 - echec. || true
+          for f in $(ls echec.* | head -9); do
+            echo "::error title=Tests en échec::$(sed ':a;N;$!ba;s/\n/%0A/g' "$f")"
+          done
           exit 1
 
   # Dans Rocky 10 même : un programme assemblé sur un système plus récent n'y démarrerait pas.

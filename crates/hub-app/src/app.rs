@@ -199,7 +199,7 @@ impl eframe::App for App {
         self.matiere.peindre(&ctx, ui.painter(), window, corner, &self.prefs.matiere);
 
         if let Page::Project(file) = &self.page {
-            self.library.paint_scene(ui.painter(), file, self.transition.as_ref().map_or(1.0, Transition::page_opacity));
+            self.library.paint_scene(ui.painter(), window, corner, file, self.transition.as_ref().map_or(1.0, Transition::page_opacity));
         }
 
         let left = theme::CONTENT_LEFT as i8;

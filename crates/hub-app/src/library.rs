@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use eframe::egui::{self, RichText};
 use hub_core::accounts::Accounts;
@@ -458,23 +458,30 @@ impl Library {
         }
     }
 
-    /// Image sous le verre, dans `area`. Vide tant qu'elle n'est pas prête.
-    fn glass(&self, ctx: &egui::Context, cover: Option<&Cover>, area: egui::Rect, fade: f32, opacity: f32) -> egui::Shape {
-        let Some(cover) = cover else { return egui::Shape::Noop };
+    /// Image et grain du verre, avec leurs repères sur `area`, et leur opacité. `None` tant que l'image n'est pas prête.
+    fn glass(&self, ctx: &egui::Context, cover: Option<&Cover>, area: egui::Rect) -> Option<([(egui::TextureId, egui::Rect); 2], f32)> {
+        let cover = cover?;
         // Apparaît en douceur quand l'image est prête.
-        let shown = ctx.animate_bool_with_time(egui::Id::unique(("fond", &cover.file, fade > 0.0)), cover.texture.is_some(), 0.45);
-        let (Some(t), Some(grain)) = (&cover.texture, &self.grain) else { return egui::Shape::Noop };
-        let (window, corner) = (ctx.content_rect(), f32::from(crate::titlebar::window_corner(ctx).sw));
+        let shown = ctx.animate_bool_with_time(egui::Id::unique(("fond", &cover.file)), cover.texture.is_some(), 0.45);
+        let (t, grain) = (cover.texture.as_ref()?, self.grain.as_ref()?);
         // Un point du motif par pixel de l'écran, quelle que soit la taille de la fenêtre.
         let tiles = egui::Rect::from_min_size(egui::Pos2::ZERO, area.size() * ctx.pixels_per_point() / crate::verre::TILE as f32);
-        let layers = [(t.id(), project::cover_uv(t.size_vec2(), area.size())), (grain.id(), tiles)];
-        egui::Shape::Vec(layers.map(|(id, uv)| crate::verre::mesh(id, area, uv, window, corner, fade, opacity * shown).into()).to_vec())
+        Some(([(t.id(), project::cover_uv(t.size_vec2(), area.size())), (grain.id(), tiles)], shown))
     }
 
-    /// Peint l'image du projet affiché sur tout le fond de la fenêtre, sous tout le reste.
-    pub fn paint_scene(&self, painter: &egui::Painter, file: &Path, opacity: f32) {
-        let ctx = painter.ctx();
-        painter.add(self.glass(ctx, self.scene.as_ref().filter(|s| s.file == file), ctx.content_rect(), 0.0, opacity));
+    /// Image du dernier projet ouvert sous une rangée : elle en déborde autant de chaque côté, en s'effaçant.
+    fn glass_under(&self, ctx: &egui::Context, list: egui::Rect) -> egui::Shape {
+        let area = list.expand(theme::GAP_BLOCK);
+        let Some((layers, shown)) = self.glass(ctx, self.backdrop.as_ref(), area) else { return egui::Shape::Noop };
+        egui::Shape::Vec(layers.map(|(id, uv)| crate::verre::soft(id, area, uv, 2.0 * theme::GAP_BLOCK, shown).into()).to_vec())
+    }
+
+    /// Peint l'image du projet affiché sur le fond de la fenêtre, sous tout le reste.
+    pub fn paint_scene(&self, painter: &egui::Painter, window: egui::Rect, corner: egui::CornerRadius, file: &Path, opacity: f32) {
+        let Some((layers, shown)) = self.glass(painter.ctx(), self.scene.as_ref().filter(|s| s.file == file), window) else { return };
+        for (id, uv) in layers {
+            painter.add(crate::verre::mesh(id, window, uv, f32::from(corner.sw), opacity * shown));
+        }
     }
 
     fn scan(&mut self, ctx: &egui::Context) {
@@ -605,6 +612,12 @@ impl Library {
         }
     }
 
+    /// Dernière activité : lancé d'ici, ou fichiers modifiés. `None` tant que ses fichiers ne sont pas lus.
+    fn used(&self, file: &Path) -> Option<SystemTime> {
+        let files = self.infos.get(file)?.metadata?.modified;
+        files.max(self.config.launches.get(file).and_then(|s| SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(*s))))
+    }
+
     fn open(&mut self, ctx: &egui::Context, i: usize) {
         let file = &self.rows[i].project.file;
         let opened = self.opening.iter().any(|(f, _)| f == file);
@@ -631,7 +644,11 @@ impl Library {
                 self.open_error = None;
                 self.opening.push((row.project.file.clone(), jobs::watch(ctx, child)));
                 let opened = Some(row.project.file.clone());
-                self.change(|c| c.last_opened = opened);
+                self.change(|c| {
+                    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                    c.launches.extend(opened.clone().map(|file| (file, now)));
+                    c.last_opened = opened;
+                });
             }
             Err(e) => self.open_error = Some((row.project.file.clone(), e)),
         }

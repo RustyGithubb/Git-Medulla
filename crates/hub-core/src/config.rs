@@ -35,6 +35,8 @@ pub struct Config {
     pub project_engines: BTreeMap<PathBuf, PathBuf>,
     /// Projets à ouvrir avec une autre version que la leur : chemin du `.uproject` → choix.
     pub other_engines: BTreeMap<PathBuf, OtherEngine>,
+    /// Dernier lancement de chaque projet : chemin du `.uproject` → secondes depuis 1970.
+    pub launches: BTreeMap<PathBuf, u64>,
     /// Dernier projet ouvert dans Unreal : son image colore l'accueil.
     pub last_opened: Option<PathBuf>,
     /// « Continuer sans compte » : l'écran de connexion ne revient pas à chaque lancement.
@@ -66,6 +68,7 @@ impl Default for Config {
             engines: BTreeMap::new(),
             project_engines: BTreeMap::new(),
             other_engines: BTreeMap::new(),
+            launches: BTreeMap::new(),
             last_opened: None,
             without_account: false,
             signature: Signature::default(),
@@ -165,6 +168,7 @@ mod tests {
             pinned: BTreeSet::from([project.clone()]),
             hidden: BTreeSet::from([project.clone()]),
             engines: BTreeMap::from([("5.7".into(), dir.path().join("Moteur 5.7.4")), ("{0A1B-2C}".into(), dir.path().join("Compilé"))]),
+            launches: BTreeMap::from([(project.clone(), 1_700_000_000)]),
             last_opened: Some(project.clone()),
             other_engines: BTreeMap::from([(project.clone(), OtherEngine { association: "5.6".into(), dir: dir.path().join("Moteur 5.7.4") })]),
             project_engines: BTreeMap::from([(project, dir.path().join("Moteur 5.7.4"))]),

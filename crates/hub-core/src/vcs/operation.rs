@@ -441,16 +441,24 @@ fn read(mut from: impl Read + Send + 'static, is_error: bool, to: Sender<(bool, 
 /// GitHub et Forgejo ne regardent pas le nom.
 const HELPER: &str = r#"!f() { test "$1" = get && printf 'username=x-access-token\npassword=%s\n' "$UEHUB_TOKEN"; }; f"#;
 
+/// Là où aucun crochet ne peut exister : un fichier, au chemin complet. Sous Windows, « /dev/null » n'en est pas un :
+/// Git LFS créerait un dossier « dev » dans le projet, pour y ranger les siens.
+fn no_hooks() -> String {
+    let file = if cfg!(windows) { std::env::current_exe().ok() } else { None };
+    file.map_or("/dev/null".into(), |f| f.to_string_lossy().replace('\\', "/"))
+}
+
 fn command(dir: &Path, access: Access, args: &[&str], protocols: &str, token: Option<&(String, String)>) -> Result<Command, Failure> {
     let git = if access == Access::Outside { Git::outside(dir)? } else { Git::new(dir)? };
     refuse_programs(&git, access, token.is_some())?;
     let origin = token.map_or("", |(origin, _)| origin);
     let (empty, helper) = (format!("credential.{origin}.helper="), format!("credential.{origin}.helper={HELPER}"));
+    let hooks = format!("core.hooksPath={}", no_hooks());
     // Placés après les réglages communs, ils l'emportent sur eux.
     let mut all = vec![
         // Les crochets sont des programmes. Celui de LFS à l'envoi est remplacé par un appel explicite.
         "-c",
-        "core.hooksPath=/dev/null",
+        &hooks,
         // `.lfsconfig` peut écarter des dossiers : leurs assets resteraient de simples pointeurs.
         "-c",
         "lfs.fetchinclude=",

@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::super::operation::tests::{git, snapshot, wait};
+use super::super::operation::tests::{address, git, snapshot, wait};
 use super::*;
 
 #[test]
@@ -100,7 +100,7 @@ fn fichiers_identiques_assets_compris() {
     for (name, exists) in [("Forêt", false), ("Déjà là", true)] {
         let target = parent.join(name);
         std::fs::create_dir_all(if exists { &target } else { &parent }).unwrap();
-        wait(&mut start(&format!("file://{}", from.display()), &target)).unwrap();
+        wait(&mut start(&address(&from), &target)).unwrap();
         let files = |dir: &Path| snapshot(dir).into_iter().map(|(p, c)| (p.strip_prefix(dir).unwrap().to_owned(), c)).filter(|(p, _)| !p.starts_with(".git")).collect::<Vec<_>>();
         assert_eq!(files(&target), files(&from));
         let state = super::super::overview(&target).unwrap().unwrap();
@@ -128,7 +128,7 @@ fn echec_ou_annulation_sans_reste() {
 
     // Asset perdu par le serveur : pas de projet à moitié complet.
     std::fs::remove_dir_all(from.join(".git/lfs/objects")).unwrap();
-    wait(&mut start(&format!("file://{}", from.display()), &parent.join("a"))).unwrap_err();
+    wait(&mut start(&address(&from), &parent.join("a"))).unwrap_err();
     assert!(names(&parent).is_empty());
 
     // Le serveur accepte la connexion, puis se tait.
@@ -149,7 +149,7 @@ fn depot_vide() {
     let tmp = tempfile::tempdir().unwrap();
     git(tmp.path(), &["init", "-q", "--bare", "serveur"]);
     let target = tmp.path().join("a");
-    wait(&mut start(&format!("file://{}", tmp.path().join("serveur").display()), &target)).unwrap();
+    wait(&mut start(&address(&tmp.path().join("serveur")), &target)).unwrap();
     assert_eq!(names(&target), [".git"]);
 }
 
@@ -157,7 +157,7 @@ fn depot_vide() {
 fn version_principale_absente_ou_assets_sans_protection_refuses() {
     let tmp = tempfile::tempdir().unwrap();
     let from = server(tmp.path());
-    let address = format!("file://{}", from.display());
+    let address = address(&from);
     std::fs::write(from.join(".lfsconfig"), "[lfs]\n\turl = http://exemple.invalid/lfs\n").unwrap();
     git(&from, &["commit", "-qam", "deux"]);
     let e = wait(&mut start(&address, &tmp.path().join("a"))).unwrap_err();
@@ -175,7 +175,7 @@ fn dans_un_dossier_deja_sous_git() {
     git(tmp.path(), &["init", "-q"]);
     // Réglage du dépôt qui entoure : sans rapport avec le clone.
     git(tmp.path(), &["config", "core.sshCommand", "x"]);
-    let address = format!("file://{}", from.display());
+    let address = address(&from);
     let mut ops: Vec<_> = ["a", "b"].iter().map(|n| start(&address, &tmp.path().join(n))).collect();
     ops.iter_mut().for_each(|op| wait(op).unwrap());
 }
@@ -209,7 +209,7 @@ fn clonage_coupe_repris() {
     std::fs::create_dir_all(half.join(".git/lfs")).unwrap();
     let resume = Resume::default();
     let folder = || tempfile::Builder::new().prefix(crate::vcs::TEMPORARY).tempdir_in(&parent).unwrap();
-    let address = format!("file://{}", from.display());
+    let address = address(&from);
     // Rien d'arrivé : rien à garder.
     assert!(!resume.keep(&address, folder(), &half) && !resume.is_some());
     // L'asset est arrivé avant la coupure ; depuis, le serveur ne l'a plus : seul ce qui est gardé peut servir.
@@ -235,7 +235,7 @@ fn reprise_ratee_garde_ce_qui_etait_arrive() {
     std::fs::create_dir_all(half.join(".git/lfs/incomplete")).unwrap();
     std::fs::write(half.join(".git/lfs/incomplete/debut"), "x").unwrap();
     let resume = Resume::default();
-    let address = format!("file://{}", from.display());
+    let address = address(&from);
     let folder = tempfile::Builder::new().prefix(crate::vcs::TEMPORARY).tempdir_in(&parent).unwrap();
     assert!(resume.keep(&address, folder, &half));
     // L'asset manque sur le serveur : l'essai échoue sans que le réseau soit en cause.

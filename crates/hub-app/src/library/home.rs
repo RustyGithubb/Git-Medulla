@@ -1,7 +1,7 @@
 //! Accueil : dernières versions, projets récents, puis tous les projets, en étagères.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use eframe::egui::{self, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 use hub_core::vcs::Version;
@@ -55,6 +55,8 @@ enum Action {
 }
 
 struct State<'a> {
+    /// Dernière activité.
+    used: Option<SystemTime>,
     opening: bool,
     pinned: bool,
     hidden: bool,
@@ -272,23 +274,24 @@ impl Library {
         chosen
     }
 
-    /// Le dernier modifié en grand, puis les suivants, avec un repère à chaque changement de période.
+    /// Le dernier utilisé en grand, puis les suivants, avec un repère à chaque changement de période.
     fn recent(&self, ui: &mut egui::Ui, shown: &[usize]) -> Option<(usize, Action)> {
-        let date = |i: &usize| self.infos.get(&self.rows[*i].project.file).and_then(|i| i.metadata).and_then(|m| m.modified);
+        let date = |i: &usize| self.used(&self.rows[*i].project.file);
         let mut list: Vec<usize> = shown.to_vec();
         list.sort_by_key(|i| std::cmp::Reverse(date(i)));
         list.truncate(RECENT);
-        let (width, n) = columns(ui.available_width(), COVER_W);
-        // Le grand format occupe deux colonnes, comme les autres étagères.
-        let hero = if n > 1 { 2.0 * width + GAP } else { width };
-        let mut asked = None;
-        let mut last = "";
         // L'image passe sous la rangée, dont la place n'est connue qu'après.
         let mut under = ui.painter().clone();
         // Au bord de la zone défilante, elle serait coupée net.
         under.set_clip_rect(ui.ctx().content_rect());
         let slot = under.add(egui::Shape::Noop);
-        let top = ui.cursor().top();
+        let list_at = ui.cursor().min;
+        let room = ui.available_width();
+        let mut asked = None;
+        let (width, n) = columns(ui.available_width(), COVER_W);
+        // Le grand format occupe deux colonnes, comme les autres étagères.
+        let hero = if n > 1 { 2.0 * width + GAP } else { width };
+        let mut last = "";
         shelf(ui, "recents", None, t!("Projets récents", "Recent projects"), |ui| {
             for (n, i) in list.iter().enumerate() {
                 let mark = date(i).map(|d| period(since(d))).unwrap_or_default();
@@ -304,9 +307,8 @@ impl Library {
                 });
             }
         });
-        // Le fondu tient dans les écarts autour de la rangée.
-        let area = Rect::from_x_y_ranges(under.clip_rect().x_range(), top - theme::GAP_BLOCK..=ui.min_rect().bottom() + theme::GAP_BLOCK);
-        under.set(slot, self.glass(ui.ctx(), self.backdrop.as_ref(), area, theme::GAP_BLOCK, 1.0));
+        let place = Rect::from_min_max(list_at, pos2(list_at.x + room, ui.min_rect().bottom()));
+        under.set(slot, self.glass_under(ui.ctx(), place));
         asked
     }
 
@@ -340,6 +342,7 @@ impl Library {
         let file: &PathBuf = &row.project.file;
         let state = State {
             opening: self.opening.iter().any(|(f, _)| f == file),
+            used: self.used(file),
             pinned: self.config.pinned.contains(file),
             hidden: self.config.hidden.contains(file),
             returning: focus && self.returning.as_ref() == Some(file),
@@ -544,8 +547,8 @@ fn facts(row: &Row, state: &State) -> Vec<(&'static Icon, String)> {
     }
     if let Some(m) = state.info.and_then(|i| i.metadata) {
         list.push((&icons::DISK, if m.partial { format!("≥ {}", size(m.size)) } else { size(m.size) }));
-        list.extend(m.modified.map(|d| (&icons::CLOCK, ago(since(d)))));
     }
+    list.extend(state.used.map(|d| (&icons::CLOCK, ago(since(d)))));
     list
 }
 
@@ -689,6 +692,20 @@ mod tests {
             assert!(used <= width && width - used < n as f32 + 1.0, "{width} : {n} × {w}");
         }
         assert_eq!(columns(565.0, COVER_W).1, 3);
+    }
+
+    #[test]
+    fn un_projet_lance_redevient_le_plus_recent() {
+        use hub_core::projects::metadata::Metadata;
+        let mut l = Library::with(Default::default(), None, None);
+        let [new, old, unread] = ["new", "old", "unread"].map(|n| PathBuf::from(format!("/p/{n}.uproject")));
+        let at = |s: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+        for (file, s) in [(&new, 200), (&old, 100)] {
+            l.infos.insert(file.clone(), Info { metadata: Some(Metadata { size: 1, modified: Some(at(s)), partial: false }), ..Default::default() });
+        }
+        assert!(l.used(&new) > l.used(&old));
+        l.config.launches.extend([(old.clone(), 300), (unread.clone(), 400), (new.clone(), 50)]);
+        assert_eq!((l.used(&old), l.used(&new), l.used(&unread)), (Some(at(300)), Some(at(200)), None));
     }
 
     #[test]
