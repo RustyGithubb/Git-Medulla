@@ -1,0 +1,24 @@
+# Une sauvegarde de Forgejo. Lancée par forgejo-sauvegarde.timer, ou à la main.
+# À copier dans /etc/systemd/system.
+[Unit]
+Description=Sauvegarde de Forgejo
+# Attend le disque au démarrage. Sans lui, la sauvegarde se lance quand même, pour signaler l'échec.
+After=forgejo.service mnt-sauvegarde.mount
+Wants=mnt-sauvegarde.mount
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/forgejo-sauvegarde
+# Même si la sauvegarde est tuée, Forgejo repart.
+ExecStopPost=/bin/sh -c '[ ! -e /run/forgejo-sauvegarde/relancer ] || systemctl start forgejo'
+Environment=RESTIC_REPOSITORY=/mnt/sauvegarde/forgejo
+Environment=RESTIC_PASSWORD_FILE=/etc/forgejo-sauvegarde/cle
+Environment=RESTIC_CACHE_DIR=/var/cache/forgejo-sauvegarde
+# Crée /run, /var/lib et /var/cache/forgejo-sauvegarde.
+RuntimeDirectory=forgejo-sauvegarde
+StateDirectory=forgejo-sauvegarde
+CacheDirectory=forgejo-sauvegarde
+CacheDirectoryMode=0700
+# Laisse la priorité au reste du serveur.
+Nice=10
+IOSchedulingClass=idle

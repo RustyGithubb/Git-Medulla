@@ -13,7 +13,7 @@ struct Uproject {
     engine_association: String,
 }
 
-pub(super) fn read(file: &Path) -> Project {
+pub fn read(file: &Path) -> Project {
     let (engine_association, problem) = match engine_association(file) {
         Ok(e) => (e, None),
         Err(e) => (None, Some(e)),

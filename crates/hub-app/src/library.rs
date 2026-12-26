@@ -1,20 +1,37 @@
 //! Bibliothèque : dossiers à scanner, projets trouvés et leur moteur, ouverture.
-//! La liste est volontairement simple : les étagères de la maquette viendront ensuite.
+//! L'accueil est dans `home.rs`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use eframe::egui::{self, RichText};
+use hub_core::accounts::Accounts;
 use hub_core::config::Config;
+use hub_core::handoff::{self, Request};
 use hub_core::projects::engines::{self, Detected, Engine};
 use hub_core::projects::metadata::Metadata;
 use hub_core::projects::{Project, launch};
 use hub_core::{Error, Result, vcs};
 
+mod branching;
+mod cloning;
+mod configuring;
 mod documents;
+mod filing;
+mod history;
+mod home;
+mod plugging;
+mod postits;
 mod project;
 mod reader;
+mod receiving;
+mod reserving;
+mod sending;
+mod server;
+mod tasks;
+mod versions;
+mod writing;
 
 use crate::app::Page;
 use crate::jobs::{self, Detail, Details, Found, Job, Poll, Scanning};
@@ -31,12 +48,21 @@ struct Info {
     thumbnail: Option<egui::TextureHandle>,
     metadata: Option<Metadata>,
     git: Option<Result<Option<vcs::Status>>>,
+    versions: Vec<vcs::Version>,
+    /// Le serveur a répondu depuis le lancement du Hub.
+    checked: bool,
 }
 
 enum Pick {
     ScanDir,
+    /// Où cloner.
+    CloneDir,
     /// Projet dont le moteur est cherché.
     Engine(Project),
+    /// Projet à qui donner un autre moteur, de n'importe quelle version.
+    OpenWith(PathBuf),
+    /// Fichier à lier à la tâche ouverte ; dossier du projet.
+    TaskLink(PathBuf),
 }
 
 pub struct Library {
@@ -52,6 +78,10 @@ pub struct Library {
     /// Dossiers et listes de moteurs illisibles à la dernière recherche.
     warnings: Vec<Error>,
     detected: Detected,
+    /// Moteurs utilisables de la machine.
+    installed: Vec<Engine>,
+    /// Projet dont la version vient d'être choisie : l'avertissement de conversion est montré.
+    engine_chosen: Option<PathBuf>,
     rows: Vec<Row>,
     scanning: Option<Scanning>,
     /// Une recherche est allée au bout, ou a été arrêtée.
@@ -67,15 +97,49 @@ pub struct Library {
     /// Par chemin du `.uproject`.
     infos: HashMap<PathBuf, Info>,
     details: Option<Details>,
-    /// Seuls les projets masqués sont montrés.
-    show_hidden: bool,
+    home: home::Home,
     /// Image du projet ouvert.
     cover: Option<Cover>,
+    /// Image du dernier projet ouvert, sous un verre dépoli, derrière l'accueil.
+    backdrop: Option<Cover>,
+    /// Grain du verre, posé dessus.
+    grain: Option<egui::TextureHandle>,
     /// Projet quitté au clavier, qui reprend le focus dans la liste.
     returning: Option<PathBuf>,
     /// Documents du dernier projet ouvert.
     docs: Option<documents::Docs>,
     reader: Option<reader::Reader>,
+    /// Document en cours de modification.
+    editing: Option<reader::Editing>,
+    /// Page où ramener l'utilisateur, relevée par l'app.
+    pub going: Option<Page>,
+    /// Projets ouverts depuis le lancement, par chemin du `.uproject`.
+    servers: HashMap<PathBuf, server::Server>,
+    /// Compte partagé avec `account.rs`. `None` : dossier personnel introuvable.
+    pub accounts: Accounts,
+    cloning: cloning::Cloning,
+    browser: history::Browser,
+    receiving: receiving::Receiving,
+    sending: sending::Sending,
+    configuring: configuring::Configuring,
+    reserving: reserving::Reserving,
+    plugging: plugging::Plugging,
+    writing: Option<writing::Writing>,
+    /// Document à renommer, ranger ou supprimer.
+    filing: Option<filing::Filing>,
+    branching: branching::Branching,
+    /// Post-its du dernier projet ouvert.
+    notes: Option<postits::Notes>,
+    /// Ses tâches.
+    tasks: Option<tasks::Tasks>,
+    /// « Ouvrir le Compte » demandé : relevé par l'app.
+    pub wants_account: bool,
+}
+
+impl Row {
+    fn pictured(&self) -> jobs::Pictured {
+        jobs::Pictured { project: self.project.clone(), engine: self.engine.as_ref().ok().map(|e| e.dir.clone()) }
+    }
 }
 
 struct Cover {
@@ -98,7 +162,7 @@ impl Library {
         library
     }
 
-    fn with(config: Config, file: Option<PathBuf>, config_error: Option<Error>) -> Library {
+    pub fn with(config: Config, file: Option<PathBuf>, config_error: Option<Error>) -> Library {
         Library {
             first_run: config.scan_dirs.is_empty(),
             config,
@@ -108,6 +172,8 @@ impl Library {
             open_error: None,
             warnings: Vec::new(),
             detected: Detected::default(),
+            installed: Vec::new(),
+            engine_chosen: None,
             rows: Vec::new(),
             scanning: None,
             scanned: false,
@@ -117,16 +183,39 @@ impl Library {
             opening: Vec::new(),
             infos: HashMap::new(),
             details: None,
-            show_hidden: false,
+            home: Default::default(),
             cover: None,
+            backdrop: None,
+            grain: None,
             returning: None,
             docs: None,
             reader: None,
+            editing: None,
+            going: None,
+            servers: HashMap::new(),
+            wants_account: false,
+            accounts: Accounts::default(),
+            cloning: Default::default(),
+            browser: Default::default(),
+            receiving: Default::default(),
+            sending: Default::default(),
+            configuring: Default::default(),
+            reserving: Default::default(),
+            plugging: Default::default(),
+            writing: None,
+            filing: None,
+            branching: Default::default(),
+            notes: None,
+            tasks: None,
         }
     }
 
     /// Prépare la page du projet qui s'ouvre : image en grand et documents.
     pub fn enter(&mut self, ctx: &egui::Context, file: &Path) {
+        self.enter_server(ctx, file);
+        self.enter_notes(ctx, file);
+        self.enter_tasks(ctx, file);
+        self.look_plugin(file);
         match &mut self.docs {
             Some(docs) if docs.project == file => docs.refresh(ctx),
             docs => *docs = Some(documents::Docs::new(ctx, file)),
@@ -135,7 +224,39 @@ impl Library {
             return;
         }
         if let Some(row) = self.rows.iter().find(|r| r.project.file == file) {
-            self.cover = Some(Cover { file: file.to_path_buf(), job: Some(jobs::cover(ctx, row.project.clone())), texture: None });
+            self.cover = Some(Cover { file: file.to_path_buf(), job: Some(jobs::cover(ctx, row.pictured())), texture: None });
+        }
+    }
+
+    /// La liste des projets est lue : la page de `file` a de quoi s'afficher.
+    pub fn can_show(&self, file: &Path) -> bool {
+        self.rows.iter().any(|r| r.project.file == file) || (self.scanning.is_none() && (self.scanned || self.partial || self.first_run))
+    }
+
+    /// Panneau demandé par le plugin Unreal. Rien n'est lancé : c'est ici que l'utilisateur décide.
+    pub fn show_request(&mut self, ctx: &egui::Context, request: &Request) {
+        for panel in [&mut self.browser.panel, &mut self.receiving.panel, &mut self.sending.panel, &mut self.configuring.panel, &mut self.reserving.panel, &mut self.plugging.panel]
+        {
+            if panel.is_open() {
+                panel.close(ctx);
+            }
+        }
+        // Ce qui était montré est à relire : le projet a pu changer dans Unreal.
+        self.sending.forget();
+        self.receiving.forget();
+        // Projet hors des dossiers suivis : la page le dit.
+        if !self.rows.iter().any(|r| r.project.file == request.project) {
+            return;
+        }
+        match request.panel {
+            handoff::Panel::Project => {}
+            handoff::Panel::Receive => self.open_receiving(ctx, &request.project),
+            handoff::Panel::Send => self.open_sending(ctx, &request.project),
+            handoff::Panel::Reservations => {
+                self.open_reserving(ctx, &request.project);
+                self.want_reservations(&request.project, true);
+                self.reserving.check(&request.assets);
+            }
         }
     }
 
@@ -150,10 +271,37 @@ impl Library {
         }
     }
 
+    /// Jeton du compte qui convient au serveur du projet.
+    /// `long` : il doit tenir le temps d'un gros téléchargement.
+    fn token(&self, long: bool) -> vcs::Token {
+        self.accounts.token(long)
+    }
+
+    pub fn cloning_open(&self) -> bool {
+        self.cloning.is_open()
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Change un réglage et l'enregistre.
+    pub fn change(&mut self, change: impl FnOnce(&mut Config)) {
+        let before = self.config.clone();
+        change(&mut self.config);
+        if self.config != before {
+            self.save(before);
+        }
+    }
+
     /// Relève les travaux terminés, à chaque image.
     pub fn update(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         if let Some((kind, title)) = self.want.take() {
-            self.pick = Some((kind, jobs::pick_folder(ctx, frame, &title)));
+            let job = match &kind {
+                Pick::TaskLink(dir) => jobs::pick_file(ctx, frame, &title, dir),
+                _ => jobs::pick_folder(ctx, frame, &title),
+            };
+            self.pick = Some((kind, job));
         }
         if let Some(s) = &self.scanning {
             match s.job.poll() {
@@ -165,7 +313,7 @@ impl Library {
                 Poll::Done(found) => {
                     self.scanning = None;
                     self.finish(found);
-                    self.details = Some(Details::start(ctx, self.rows.iter().map(|r| r.project.clone()).collect()));
+                    self.details = Some(Details::start(ctx, self.rows.iter().map(Row::pictured).collect()));
                 }
                 Poll::Lost => {
                     self.scanning = None;
@@ -177,15 +325,37 @@ impl Library {
             match detail {
                 Detail::Thumbnail(file, image) => {
                     let texture = image.map(|i| ctx.load_texture(file.display().to_string(), i, egui::TextureOptions::LINEAR));
+                    // Relue après une recherche : le fond suit l'image, qui a pu changer.
+                    if let Some(b) = self.backdrop.as_mut().filter(|b| b.file == file)
+                        && let Some(row) = self.rows.iter().find(|r| r.project.file == file)
+                    {
+                        b.job = Some(jobs::backdrop(ctx, row.pictured()));
+                    }
                     self.infos.entry(file).or_default().thumbnail = texture;
                 }
                 Detail::Git(file, status) => self.infos.entry(file).or_default().git = Some(status),
+                Detail::Versions(file, list) => self.infos.entry(file).or_default().versions = list,
                 Detail::Metadata(file, m) => self.infos.entry(file).or_default().metadata = Some(m),
             }
         }
+        self.update_branching(ctx);
+        self.update_servers(ctx);
+        self.update_cloning(ctx);
+        self.update_history(ctx);
+        self.update_writing(ctx);
+        self.update_filing(ctx);
+        self.update_receiving(ctx);
+        self.update_plugging();
+        self.update_reserving(ctx);
+        self.update_sending(ctx);
+        self.update_configuring(ctx);
+        self.update_editing(ctx);
+        self.update_notes(ctx);
+        self.update_tasks(ctx);
         if let Some(docs) = &mut self.docs {
             docs.update(ctx);
         }
+        self.update_backdrop(ctx);
         if let Some(cover) = &mut self.cover
             && let Some(job) = &cover.job
         {
@@ -220,6 +390,68 @@ impl Library {
         });
     }
 
+    /// Projet dont l'image colore l'accueil : le dernier ouvert, sinon le dernier modifié.
+    fn backdrop_project(&self) -> Option<&Row> {
+        let shown = |r: &&Row| !self.config.hidden.contains(&r.project.file);
+        let pictured = |r: &Row| self.infos.get(&r.project.file).is_some_and(|i| i.thumbnail.is_some());
+        let last = self.rows.iter().filter(shown).find(|r| Some(&r.project.file) == self.config.last_opened.as_ref());
+        if let Some(row) = last
+            && (pictured(row) || self.infos.get(&row.project.file).is_none_or(|i| i.metadata.is_none()))
+        {
+            // Pas encore lue : attendre, plutôt que montrer un autre projet.
+            return pictured(row).then_some(row);
+        }
+        // Les dates arrivent une à une : le fond ne doit pas changer à chacune.
+        let date = |r: &Row| self.infos.get(&r.project.file).and_then(|i| i.metadata);
+        if self.rows.iter().any(|r| date(r).is_none()) {
+            return None;
+        }
+        self.rows.iter().filter(shown).filter(|r| pictured(r)).max_by_key(|r| date(r).and_then(|m| m.modified))
+    }
+
+    /// Le projet du fond a été masqué ou retiré, ou n'a plus d'image.
+    fn backdrop_gone(&self) -> bool {
+        self.backdrop.as_ref().is_some_and(|b| {
+            let listed = self.rows.iter().any(|r| r.project.file == b.file) && !self.config.hidden.contains(&b.file);
+            !listed || self.infos.get(&b.file).is_none_or(|i| i.thumbnail.is_none())
+        })
+    }
+
+    fn update_backdrop(&mut self, ctx: &egui::Context) {
+        if self.backdrop_gone() {
+            self.backdrop = None;
+        }
+        let wanted = self.backdrop_project().filter(|r| self.backdrop.as_ref().is_none_or(|b| b.file != r.project.file)).map(Row::pictured);
+        if let Some(wanted) = wanted {
+            // L'ancien fond reste jusqu'à l'arrivée du nouveau.
+            let texture = self.backdrop.take().and_then(|b| b.texture);
+            self.backdrop = Some(Cover { file: wanted.project.file.clone(), job: Some(jobs::backdrop(ctx, wanted)), texture });
+        }
+        let Some(b) = &mut self.backdrop else { return };
+        let Some(job) = &b.job else { return };
+        match job.poll() {
+            Poll::Waiting => return,
+            Poll::Done(image) => b.texture = image.map(|i| ctx.load_texture("fond_accueil", i, egui::TextureOptions::LINEAR)),
+            Poll::Lost => {}
+        }
+        b.job = None;
+    }
+
+    /// Peint l'image du dernier projet ouvert, sur le fond de la fenêtre et sous tout le reste.
+    pub fn paint_backdrop(&mut self, painter: &egui::Painter, window: egui::Rect, corner: egui::CornerRadius, opacity: f32) {
+        let texture = self.backdrop.as_ref().and_then(|b| b.texture.as_ref());
+        // Apparaît en douceur quand l'image est prête.
+        let opacity = opacity * painter.ctx().animate_bool_with_time(egui::Id::unique("fond_accueil"), texture.is_some(), 0.45);
+        if let Some(t) = texture {
+            let uv = project::cover_uv(t.size_vec2(), window.size());
+            painter.add(crate::verre::mesh(t.id(), window, uv, f32::from(corner.sw), opacity));
+            // Un point du motif par pixel de l'écran, quelle que soit la taille de la fenêtre.
+            let grain = self.grain.get_or_insert_with(|| painter.ctx().load_texture("grain", crate::verre::grain(), egui::TextureOptions::NEAREST_REPEAT));
+            let tiles = window.size() * painter.ctx().pixels_per_point() / crate::verre::TILE as f32;
+            painter.add(crate::verre::mesh(grain.id(), window, egui::Rect::from_min_size(egui::Pos2::ZERO, tiles), f32::from(corner.sw), opacity));
+        }
+    }
+
     fn scan(&mut self, ctx: &egui::Context) {
         self.open_error = None;
         self.scanning = Some(Scanning::start(ctx, self.config.clone()));
@@ -235,6 +467,7 @@ impl Library {
         self.warnings = scan.warnings;
         self.warnings.extend(detected.warnings.iter().cloned());
         self.detected = detected;
+        self.installed = engines::installed(&self.config, &self.detected);
         // Relus juste après : une erreur passée ne doit pas rester affichée.
         self.infos.values_mut().filter(|i| matches!(i.git, Some(Err(_)))).for_each(|i| i.git = None);
         self.rows = scan.projects.into_iter().zip(engines).map(|(project, engine)| Row { project, engine }).collect();
@@ -242,8 +475,41 @@ impl Library {
 
     /// Retrouve le moteur de chaque projet (lit le disque : pas à chaque image).
     fn resolve(&mut self) {
+        self.installed = engines::installed(&self.config, &self.detected);
         for row in &mut self.rows {
             row.engine = engines::resolve_project(&row.project, &self.config, &self.detected);
+        }
+    }
+
+    /// Garde un moteur pour ce projet, à chaque ouverture.
+    fn always_with(&mut self, ctx: &egui::Context, file: &Path, engine: &Engine) {
+        let Some(row) = self.rows.iter().find(|r| r.project.file == file) else { return };
+        let before = self.config.clone();
+        if let Err(e) = engines::always(&mut self.config, &row.project, &self.detected, &engine.dir) {
+            self.engine_error = Some((file.to_path_buf(), e));
+            return;
+        }
+        (self.engine_chosen, self.engine_error) = (Some(file.to_path_buf()), None);
+        self.engines_changed(ctx, before);
+    }
+
+    /// Le projet reprend le moteur qu'il demande.
+    fn own_engine(&mut self, ctx: &egui::Context, file: &Path) {
+        let before = self.config.clone();
+        self.config.other_engines.remove(file);
+        self.engine_chosen = None;
+        self.engines_changed(ctx, before);
+    }
+
+    fn engines_changed(&mut self, ctx: &egui::Context, before: Config) {
+        self.save(before);
+        self.resolve();
+        // La recherche en cours utilise encore les anciens choix.
+        if self.scanning.is_some() {
+            self.scan(ctx);
+        } else if self.rows.iter().any(|r| r.engine.is_ok() && self.infos.get(&r.project.file).is_some_and(|i| i.thumbnail.is_none())) {
+            // Le moteur choisi apporte son écran de lancement.
+            self.details = Some(Details::start(ctx, self.rows.iter().map(Row::pictured).collect()));
         }
     }
 
@@ -265,6 +531,12 @@ impl Library {
                     self.scan(ctx);
                 }
             }
+            Pick::OpenWith(file) => match engines::at(&dir) {
+                Ok(engine) => self.always_with(ctx, file, &engine),
+                Err(e) => self.engine_error = Some((file.clone(), e)),
+            },
+            Pick::TaskLink(project) => self.link_picked(project, &dir),
+            Pick::CloneDir => self.cloning.parent = dir.display().to_string(),
             Pick::Engine(project) => {
                 let before = self.config.clone();
                 match engines::choose_for(&mut self.config, project, &dir) {
@@ -277,7 +549,11 @@ impl Library {
                             self.scan(ctx);
                         }
                     }
-                    Err(e) => self.engine_error = Some((project.file.clone(), e)),
+                    // Un vrai moteur, mais d'une autre version : gardé pour ce projet seul.
+                    Err(e) => match engines::at(&dir) {
+                        Ok(engine) => self.always_with(ctx, &project.file, &engine),
+                        Err(_) => self.engine_error = Some((project.file.clone(), e)),
+                    },
                 }
             }
         }
@@ -304,15 +580,23 @@ impl Library {
         }
     }
 
-    /// Projets affichés : les masqués à part, les épinglés en tête.
-    fn visible(&self) -> Vec<usize> {
-        let of = |set: &BTreeSet<PathBuf>, i: usize| set.contains(&self.rows[i].project.file);
-        let mut list: Vec<usize> = (0..self.rows.len()).filter(|&i| of(&self.config.hidden, i) == self.show_hidden).collect();
-        list.sort_by_key(|&i| !of(&self.config.pinned, i));
-        list
-    }
-
     fn open(&mut self, ctx: &egui::Context, i: usize) {
+        let file = &self.rows[i].project.file;
+        let opened = self.opening.iter().any(|(f, _)| f == file);
+        if opened || self.receiving.running(file) || self.sending.running(file) || self.configuring.busy(file) || self.branching.busy(file) || self.plugging.busy(file) {
+            return;
+        }
+        if file.parent().is_some_and(vcs::is_interrupted) {
+            let e = Error::new(
+                t!(
+                    "Une récupération s'est arrêtée au milieu de ce projet. Va sur sa page et clique sur Récupérer avant de l'ouvrir.",
+                    "An update stopped midway in this project. Go to its page and click Get before opening it."
+                ),
+                "repère de reprise présent",
+            );
+            self.open_error = Some((file.clone(), e));
+            return;
+        }
         let row = &mut self.rows[i];
         // Le moteur a pu être déplacé depuis la recherche.
         row.engine = engines::resolve_project(&row.project, &self.config, &self.detected);
@@ -321,6 +605,8 @@ impl Library {
             Ok(child) => {
                 self.open_error = None;
                 self.opening.push((row.project.file.clone(), jobs::watch(ctx, child)));
+                let opened = Some(row.project.file.clone());
+                self.change(|c| c.last_opened = opened);
             }
             Err(e) => self.open_error = Some((row.project.file.clone(), e)),
         }
@@ -328,12 +614,16 @@ impl Library {
 
     /// Renvoie la page du projet choisi.
     pub fn page(&mut self, ui: &mut egui::Ui) -> Option<Page> {
+        if self.backdrop.as_ref().is_some_and(|b| b.texture.is_some()) {
+            // Ce fondu peindrait la couleur unie du fond par-dessus l'image.
+            ui.spacing_mut().scroll.fade.strength = 0.0;
+        }
         scrolled(ui, "bibliotheque", |ui| {
             if self.first_run {
                 self.first_run_page(ui);
                 None
             } else {
-                self.list_page(ui)
+                self.home_page(ui)
             }
         })
     }
@@ -345,15 +635,7 @@ impl Library {
         column.min.x += (column.width() - width) / 2.0;
         ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
             ui.set_width(width);
-            widgets::page_header(ui, t!("Premier lancement", "First launch"), t!("Quels dossiers scanner ?", "Which folders to scan?"));
-            ui.label(
-                RichText::new(t!(
-                    "Le Hub y cherche les fichiers .uproject. Il les lit seulement : rien n'est écrit dans tes projets.",
-                    "The Hub looks for .uproject files there. It only reads them: nothing is written to your projects."
-                ))
-                .color(theme::TEXT_MUTED()),
-            );
-            ui.add_space(4.0);
+            widgets::page_header(ui, t!("Tes dossiers Unreal", "Your Unreal folders"));
             self.notices(ui, None);
             widgets::card(ui, |ui| self.dirs(ui));
             let n = self.config.scan_dirs.len();
@@ -364,10 +646,7 @@ impl Library {
                     if found {
                         ui.label(count(self.rows.len()));
                     } else {
-                        ui.label(t!(
-                            "Aucun projet Unreal ici. Choisis un dossier qui contient des fichiers .uproject.",
-                            "No Unreal project here. Choose a folder that contains .uproject files."
-                        ));
+                        ui.label(t!("Aucun fichier .uproject ici.", "No .uproject file here."));
                     }
                 });
             }
@@ -399,76 +678,6 @@ impl Library {
                 });
             });
         });
-    }
-
-    fn list_page(&mut self, ui: &mut egui::Ui) -> Option<Page> {
-        let ctx = ui.ctx().clone();
-        widgets::page_header(ui, crate::NAME, t!("Bibliothèque", "Library"));
-        self.notices(ui, None);
-        let hidden = self.rows.iter().filter(|r| self.config.hidden.contains(&r.project.file)).count();
-        self.show_hidden &= hidden > 0;
-        let shown = self.visible();
-        ui.horizontal(|ui| {
-            if self.scanned {
-                let text =
-                    if self.show_hidden { t!(format!("{} parmi les masqués", count(shown.len())), format!("{} among hidden", count(shown.len()))) } else { count(shown.len()) };
-                ui.label(RichText::new(text).color(theme::TEXT_MUTED()));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add_enabled(self.scanning.is_none(), egui::Button::new(t!("Scanner à nouveau", "Scan again"))).clicked() {
-                    self.scan(&ctx);
-                }
-                if hidden > 0 {
-                    let label =
-                        if self.show_hidden { t!("Retour à la liste", "Back to the list").to_owned() } else { t!(format!("Masqués ({hidden})"), format!("Hidden ({hidden})")) };
-                    if ui.button(label).clicked() {
-                        self.show_hidden = !self.show_hidden;
-                    }
-                }
-            });
-        });
-        ui.add_space(4.0);
-        if self.rows.is_empty() && self.scanned && !self.partial && self.scanning.is_none() {
-            widgets::empty_state(
-                ui,
-                t!("Aucun projet Unreal dans tes dossiers", "No Unreal project in your folders"),
-                t!("Ajoute un dossier dans les réglages (⚙ en bas à gauche).", "Add a folder in the settings (⚙ at the bottom left)."),
-            );
-        }
-        if shown.is_empty() && !self.rows.is_empty() {
-            widgets::empty_state(
-                ui,
-                t!("Tous tes projets sont masqués", "All your projects are hidden"),
-                t!("« Masqués » permet de les réafficher.", "Use “Hidden” to show them again."),
-            );
-        }
-        let mut action = None;
-        for i in shown {
-            let row = &self.rows[i];
-            let file = &row.project.file;
-            let state = RowState {
-                opening: self.opening.iter().any(|(f, _)| f == file),
-                pinned: self.config.pinned.contains(file),
-                hidden: self.config.hidden.contains(file),
-                returning: self.returning.as_ref() == Some(file),
-                info: self.infos.get(file),
-            };
-            ui.push_id(file, |ui| {
-                if let Some(a) = widgets::card(ui, |ui| project_row(ui, row, &state)) {
-                    action = Some((i, a));
-                }
-            });
-        }
-        self.returning = None;
-        let (i, action) = action?;
-        match action {
-            Action::Show => return Some(Page::Project(self.rows[i].project.file.clone())),
-            Action::Open => self.open(&ctx, i),
-            Action::Folder => self.open_folder(i),
-            Action::Pin => self.toggle(i, |c| &mut c.pinned),
-            Action::Hide => self.toggle(i, |c| &mut c.hidden),
-        }
-        None
     }
 
     /// Ajoute ou retire un projet des épinglés ou des masqués.
@@ -511,7 +720,8 @@ impl Library {
         for (i, error) in [&self.config_error, &open_error].into_iter().flatten().chain(&self.warnings).enumerate() {
             ui.push_id(("probleme", i), |ui| widgets::error(ui, error));
         }
-        if let Some(s) = &mut self.scanning {
+        // Ailleurs, l'accueil a son bouton d'arrêt.
+        if let Some(s) = self.scanning.as_mut().filter(|_| self.first_run) {
             widgets::card(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -523,7 +733,7 @@ impl Library {
                     });
                 });
             });
-        } else if self.partial {
+        } else if self.partial && file.is_none() && self.scanning.is_none() {
             ui.label(RichText::new(t!("Recherche arrêtée : la liste peut être incomplète.", "Search stopped: the list may be incomplete.")).color(theme::TEXT_MUTED()));
         }
     }
@@ -543,11 +753,6 @@ impl Library {
         if self.config.scan_dirs.is_empty() {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(t!("Aucun dossier choisi", "No folder chosen")).color(theme::TEXT_MUTED()));
-            ui.label(
-                RichText::new(t!("Choisis le dossier où tu ranges tes projets Unreal.", "Choose the folder where you keep your Unreal projects."))
-                    .small()
-                    .color(theme::TEXT_FAINT()),
-            );
             return;
         }
         let mut remove = None;
@@ -628,161 +833,17 @@ impl Library {
 
 /// Contenu défilant d'une page. `id` : chaque page garde sa position.
 fn scrolled<R>(ui: &mut egui::Ui, id: &str, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    let area = egui::ScrollArea::vertical().id_salt(id).auto_shrink(false).show(ui, |ui| {
-        // Place de l'anneau de focus et de la barre de défilement.
-        egui::Frame::new().inner_margin(egui::Margin { left: 4, right: 14, top: 4, bottom: 4 }).show(ui, |ui| {
-            let result = body(ui);
-            widgets::scroll_to_focus(ui);
-            result
-        })
-    });
-    area.inner.inner
-}
-
-enum Action {
-    /// Aller à la page du projet.
-    Show,
-    Open,
-    Folder,
-    Pin,
-    Hide,
-}
-
-struct RowState<'a> {
-    opening: bool,
-    pinned: bool,
-    hidden: bool,
-    /// Reprend le focus.
-    returning: bool,
-    info: Option<&'a Info>,
-}
-
-fn project_row(ui: &mut egui::Ui, row: &Row, state: &RowState) -> Option<Action> {
-    let mut action = None;
-    // Fichier illisible : la version affichée ne veut rien dire, sa raison passe devant.
-    let problem = row.project.problem.as_ref().or(row.engine.as_ref().err());
-    let narrow = ui.ctx().content_rect().width() < theme::NARROW_W;
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 12.0;
-        // Pas d'arrêt de Tab sur l'image : le nom, à côté, fait la même chose.
-        if thumbnail(ui, state.info.and_then(|i| i.thumbnail.as_ref()), if narrow { egui::vec2(112.0, 63.0) } else { egui::vec2(160.0, 90.0) }) {
-            action = Some(Action::Show);
-        }
-        ui.spacing_mut().item_spacing.x = 8.0;
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-            ui.menu_button(t!("Autres", "More"), |ui| {
-                let pin = if state.pinned { t!("Ne plus épingler", "Unpin") } else { t!("Épingler", "Pin") };
-                let hide = if state.hidden { t!("Réafficher", "Show again") } else { t!("Masquer", "Hide") };
-                for (label, a) in [(t!("Ouvrir le dossier", "Open the folder"), Action::Folder), (pin, Action::Pin), (hide, Action::Hide)] {
-                    if ui.button(label).clicked() {
-                        action = Some(a);
-                    }
-                }
-            });
-            let label = if state.opening { t!("Ouvert", "Opened") } else { t!("Ouvrir", "Open") };
-            let open = ui.add_enabled(problem.is_none() && !state.opening, egui::Button::new(label)).on_hover_text(t!("Ouvrir dans Unreal", "Open in Unreal"));
-            let open = match problem {
-                Some(e) => open.on_disabled_hover_text(&e.message),
-                None if state.opening => open.on_disabled_hover_text(t!("Déjà ouvert dans Unreal", "Already open in Unreal")),
-                None => open,
-            };
-            if open.clicked() {
-                action = Some(Action::Open);
-            }
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                let name = ui.add(egui::Label::new(RichText::new(&row.project.name).font(theme::title_font(15.0))).truncate().selectable(false).sense(egui::Sense::click()));
-                name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, t!(format!("Voir {}", row.project.name), format!("See {}", row.project.name))));
-                theme::focus_ring(ui.painter(), &name, name.rect, 4);
-                if state.returning {
-                    name.request_focus();
-                }
-                if name.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(row.project.file.display().to_string()).clicked() {
-                    action = Some(Action::Show);
-                }
-                let mut facts = Vec::new();
-                if state.pinned {
-                    facts.push(t!("Épinglé", "Pinned").to_owned());
-                }
-                if let (None, Ok(engine)) = (problem, &row.engine) {
-                    facts.push(format!("Unreal {}", engine.version));
-                }
-                match state.info.and_then(|i| i.metadata) {
-                    Some(m) => {
-                        facts.push(if m.partial { t!(format!("au moins {}", size(m.size)), format!("at least {}", size(m.size))) } else { size(m.size) });
-                        facts.extend(m.modified.map(|t| {
-                            t!(
-                                format!("modifié {}", ago(SystemTime::now().duration_since(t).unwrap_or_default())),
-                                format!("modified {}", ago(SystemTime::now().duration_since(t).unwrap_or_default()))
-                            )
-                        }));
-                    }
-                    None => facts.push(t!("taille en cours de calcul", "measuring size").to_owned()),
-                }
-                ui.label(RichText::new(facts.join(" · ")).small().color(theme::TEXT_MUTED()));
-                git_state(ui, state.info.and_then(|i| i.git.as_ref()));
-                if let Some(e) = problem {
-                    ui.label(RichText::new(&e.message).small().color(theme::DANGER()));
-                    widgets::error_detail(ui, e);
-                }
-            });
+    widgets::with_scroll_bar(ui, |ui| {
+        let area = egui::ScrollArea::vertical().id_salt(id).auto_shrink(false).show(ui, |ui| {
+            // Place de l'anneau de focus et de la barre de défilement.
+            egui::Frame::new().inner_margin(egui::Margin { left: 0, right: theme::SCROLL_BAR as i8, top: 4, bottom: 4 }).show(ui, |ui| {
+                let result = body(ui);
+                widgets::scroll_to_focus(ui);
+                result
+            })
         });
-    });
-    action
-}
-
-fn git_state(ui: &mut egui::Ui, state: Option<&Result<Option<vcs::Status>>>) {
-    let line = |ui: &mut egui::Ui, text: &str, color| ui.label(RichText::new(text).small().color(color));
-    match state {
-        None => {
-            line(ui, t!("lecture de l'état Git", "reading the Git state"), theme::TEXT_FAINT());
-        }
-        Some(Ok(status)) => {
-            line(ui, &git_text(*status), theme::TEXT_MUTED());
-        }
-        Some(Err(e)) => {
-            line(ui, &format!("{} : {}", t!("État Git indisponible", "Git state unavailable"), e.message), theme::DANGER());
-            widgets::error_detail(ui, e);
-        }
-    }
-}
-
-/// Jamais « À jour » : le serveur n'est pas contacté.
-fn git_text(status: Option<vcs::Status>) -> String {
-    let Some(s) = status else { return t!("Sans Git", "No Git").to_owned() };
-    let mut words = Vec::new();
-    if s.changed {
-        words.push(t!("Changements locaux", "Local changes"));
-    }
-    if s.unsent {
-        words.push(t!("Versions non envoyées", "Versions not sent"));
-    }
-    if s.incoming {
-        words.push(t!("Nouveautés déjà repérées", "News already spotted"));
-    }
-    if words.is_empty() {
-        words.push(t!("Aucun changement local", "No local change"));
-    }
-    if s.remote {
-        words.push(t!("Serveur non vérifié", "Server not checked"));
-    }
-    words.join(" · ")
-}
-
-/// Image du projet, ou visuel par défaut : un paysage dessiné. Vrai au clic.
-fn thumbnail(ui: &mut egui::Ui, texture: Option<&egui::TextureHandle>, size: egui::Vec2) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::CLICK);
-    let clicked = resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
-    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    if let Some(t) = texture {
-        egui::Image::new(t).corner_radius(8).paint_at(ui, rect);
-        return clicked;
-    }
-    p.rect_filled(rect, 8, theme::SURFACE_HI());
-    let stroke = egui::Stroke::new(1.5, theme::TEXT_FAINT());
-    let at = |x: f32, y: f32| rect.center() + egui::vec2(x, y);
-    p.line(vec![at(-20.0, 12.0), at(-6.0, -6.0), at(3.0, 5.0), at(9.0, -1.0), at(20.0, 12.0), at(-20.0, 12.0)], stroke);
-    p.circle_stroke(at(12.0, -11.0), 3.5, stroke);
-    clicked
+        area.inner.inner
+    })
 }
 
 /// Taille lisible, avec une décimale sous 10.
@@ -848,6 +909,22 @@ mod tests {
         let mut l = Library::with(Config { scan_dirs: dirs.to_vec(), ..Config::default() }, file, None);
         l.finish(found(scan(dirs, |_| false)));
         l
+    }
+
+    #[test]
+    fn demande_du_plugin() {
+        let ctx = egui::Context::default();
+        let mut l = Library::with(Config::default(), None, None);
+        let file = PathBuf::from("/jeux/Foret/Foret.uproject");
+        let request = Request { project: file.clone(), panel: handoff::Panel::Reservations, assets: vec!["Content/A.uasset".into()], document: None };
+        // Pas encore lue : la demande attend.
+        l.first_run = false;
+        assert!(!l.can_show(&file));
+        // Lue, et le projet n'y est pas : aucun panneau.
+        l.scanned = true;
+        assert!(l.can_show(&file));
+        l.show_request(&ctx, &request);
+        assert!(!l.reserving_open());
     }
 
     #[test]
@@ -942,28 +1019,12 @@ mod tests {
         assert_eq!(shown[0], last);
         assert_eq!(shown.len(), last);
         assert!(!shown.contains(&0));
-        l.show_hidden = true;
+        l.home.filter = home::Filter::Hidden;
         assert_eq!(l.visible(), [0]);
         l.toggle(0, |c| &mut c.hidden);
         l.toggle(last, |c| &mut c.pinned);
-        l.show_hidden = false;
+        l.home.filter = home::Filter::All;
         assert_eq!(l.visible(), (0..=last).collect::<Vec<_>>());
-    }
-
-    #[test]
-    fn mots_de_l_etat_git() {
-        let s = vcs::Status::default();
-        for (status, text) in [
-            (None, "Sans Git"),
-            (Some(s), "Aucun changement local"),
-            (Some(vcs::Status { remote: true, ..s }), "Aucun changement local · Serveur non vérifié"),
-            (
-                Some(vcs::Status { changed: true, unsent: true, incoming: true, remote: true, fetched: None }),
-                "Changements locaux · Versions non envoyées · Nouveautés déjà repérées · Serveur non vérifié",
-            ),
-        ] {
-            assert_eq!(git_text(status), text);
-        }
     }
 
     #[test]

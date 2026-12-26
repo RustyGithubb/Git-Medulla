@@ -1,11 +1,18 @@
-//! Documents d'un projet : PDF, images, Markdown et fichiers de bureautique. Lecture seule.
+//! Documents d'un projet : PDF, images, Markdown et fichiers de bureautique.
+
+mod edit;
+mod links;
 
 use std::cmp::Reverse;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::projects::scan::is_ignored;
+use crate::{Error, Result};
+
+pub use edit::{Saved, Source, TEXT_MAX, create, delete, import_image, is_editable, load, move_to, rename, save};
+pub use links::{Fix, broken_by, relative, relink, target};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -22,6 +29,8 @@ pub struct Document {
     pub name: String,
     /// Chemin affiché, depuis le dossier du projet.
     pub place: String,
+    /// Sous-dossier de `Docs`, séparé par des « / ». Vide : directement dans `Docs`.
+    pub folder: String,
     pub kind: Kind,
     pub size: u64,
     pub modified: Option<SystemTime>,
@@ -32,7 +41,7 @@ const MAX: usize = 2000;
 
 #[derive(Debug, Default)]
 pub struct Index {
-    /// Ceux de `Docs/` d'abord, puis les plus récents.
+    /// Les plus récents devant.
     pub documents: Vec<Document>,
     /// Un dossier n'a pas pu être lu, ou il y a trop de documents.
     pub partial: bool,
@@ -50,14 +59,46 @@ pub fn kind(file: &Path) -> Option<Kind> {
     }
 }
 
-/// Liste les documents du projet. `None` : arrêté par `cancelled`. À lancer hors du fil de
-/// l'interface. Les dossiers cachés, ceux qu'Unreal recrée et les liens ne sont pas parcourus.
+/// Dossier `Docs` du projet, quelle que soit sa casse. Un lien, qui mènerait peut-être ailleurs, n'est pas suivi.
+fn docs_dir(root: &Path) -> std::io::Result<Option<PathBuf>> {
+    let mut entries = std::fs::read_dir(root)?.flatten();
+    Ok(entries.find(|e| e.file_name().eq_ignore_ascii_case("Docs") && e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()))
+}
+
+/// Dossier `Docs` du projet, créé s'il manque.
+pub fn folder(uproject: &Path) -> Result<PathBuf> {
+    let root = uproject.parent().unwrap_or(Path::new(""));
+    let failed = |e: std::io::Error, path: &Path| {
+        Error::new("Le dossier « Docs » n'a pas pu être créé. Vérifie que le dossier du projet n'est pas en lecture seule.", format!("{} : {e}", path.display()))
+    };
+    if let Some(dir) = docs_dir(root).map_err(|e| failed(e, root))? {
+        return Ok(dir);
+    }
+    let dir = root.join("Docs");
+    if let Err(e) = std::fs::create_dir(&dir)
+        && e.kind() != ErrorKind::AlreadyExists
+    {
+        return Err(failed(e, &dir));
+    }
+    if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+        return Err(Error::new("« Docs » n'est pas un vrai dossier dans ce projet. Renomme-le, puis réessaie.", dir.display()));
+    }
+    Ok(dir)
+}
+
+/// Liste les documents rangés dans `Docs/`, sous-dossiers compris. `None` : arrêté par `cancelled`. À lancer
+/// hors du fil de l'interface. Les dossiers cachés, ceux qu'Unreal recrée et les liens ne sont pas parcourus.
 pub fn index(uproject: &Path, cancelled: impl Fn() -> bool) -> Option<Index> {
     let mut out = Index::default();
     let Some(root) = uproject.parent() else { return Some(out) };
-    // Vignette du projet, déjà affichée en haut de sa page.
-    let thumbnail = uproject.with_extension("png");
-    let mut todo = vec![root.to_path_buf()];
+    let mut todo = match docs_dir(root) {
+        Ok(dir) => Vec::from_iter(dir),
+        Err(_) => {
+            out.partial = true;
+            Vec::new()
+        }
+    };
+    let docs = todo.first().cloned().unwrap_or_default();
     while let Some(dir) = todo.pop() {
         if cancelled() {
             return None;
@@ -82,14 +123,15 @@ pub fn index(uproject: &Path, cancelled: impl Fn() -> bool) -> Option<Index> {
                     todo.push(path);
                 }
             } else if file_type.is_file()
-                && path != thumbnail
                 && let Some(kind) = kind(&path)
             {
                 let place = path.strip_prefix(root).unwrap_or(&path).display().to_string();
+                let folder = dir.strip_prefix(&docs).unwrap_or(&dir).components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
                 let metadata = entry.metadata().ok();
                 out.documents.push(Document {
                     name: name_text.into_owned(),
                     place,
+                    folder,
                     kind,
                     size: metadata.as_ref().map_or(0, |m| m.len()),
                     modified: metadata.and_then(|m| m.modified().ok()),
@@ -98,8 +140,7 @@ pub fn index(uproject: &Path, cancelled: impl Fn() -> bool) -> Option<Index> {
             }
         }
     }
-    let in_docs = |d: &Document| d.path.strip_prefix(root).ok().and_then(|p| p.components().next()).is_some_and(|c| c.as_os_str().eq_ignore_ascii_case("Docs"));
-    out.documents.sort_by_cached_key(|d| (!in_docs(d), Reverse(d.modified), d.place.to_lowercase()));
+    out.documents.sort_by_cached_key(|d| (Reverse(d.modified), d.place.to_lowercase()));
     if out.documents.len() > MAX {
         out.documents.truncate(MAX);
         out.partial = true;
@@ -132,6 +173,7 @@ mod tests {
             "Jeu.uproject",
             "Jeu.png",
             "README.md",
+            "Content/Textures/pierre.png",
             "Docs/GDD.PDF",
             "Docs/Références/été.jpg",
             "Docs/planning.docx",
@@ -151,11 +193,11 @@ mod tests {
         let index = index(&root.join("Jeu.uproject"), || false).unwrap();
         assert!(!index.partial);
         let mut found: Vec<(&str, Kind)> = index.documents.iter().map(|d| (d.name.as_str(), d.kind)).collect();
-        assert_eq!(found.pop(), Some(("README.md", Kind::Markdown)), "Docs/ d'abord");
         found.sort_by_key(|f| f.0);
         assert_eq!(found, [("GDD.PDF", Kind::Pdf), ("planning.docx", Kind::Other), ("été.jpg", Kind::Image)]);
         let photo = index.documents.iter().find(|d| d.kind == Kind::Image).unwrap();
         assert_eq!(Path::new(&photo.place), Path::new("Docs/Références/été.jpg"));
+        assert_eq!(photo.folder, "Références");
         assert!(super::index(&root.join("Jeu.uproject"), || true).is_none());
     }
 

@@ -159,7 +159,7 @@ Chaque fonction est terminée quand son critère est vérifié sur un vrai proje
 | Envoyer | `add`, `commit`, puis `push` |
 | Réserver / Libérer | `git lfs lock` / `git lfs unlock` |
 | Version | commit |
-| Copie de travail | branche (affichée seulement en mode avancé) |
+| Branche | `branch`, `switch` |
 
 ### Bibliothèque de projets (étape 1)
 
@@ -167,7 +167,7 @@ Chaque fonction est terminée quand son critère est vérifié sur un vrai proje
 - Ignorer `Binaries`, `Intermediate`, `Saved` et `DerivedDataCache`.
 - Afficher nom, vignette, version d'Unreal, taille, date de modification et état Git.
 - Lire la version dans `EngineAssociation`. C'est un numéro pour un moteur du launcher, un identifiant pour un moteur compilé soi-même.
-- Chercher la vignette dans l'image `.png` du projet, puis dans `Saved/AutoScreenshot.png`, sinon afficher un visuel par défaut.
+- Chercher la vignette dans l'écran de lancement du projet (`Content/Splash`), puis dans son image `.png`, dans `Saved/AutoScreenshot.png` et dans l'écran de lancement du moteur, sinon afficher un visuel par défaut.
 - Ouvrir le projet dans Unreal, ouvrir son dossier, l'épingler ou le masquer.
 
 **Critère :** tous les projets des dossiers choisis apparaissent. Un projet dont le moteur manque est signalé, sans faire échouer le scan.

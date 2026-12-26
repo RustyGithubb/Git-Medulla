@@ -191,13 +191,10 @@ fn too_long() -> String {
     t!("Texte trop long pour le Hub", "Text too long for the Hub").to_owned()
 }
 
-/// Au-delà, la mise en page figerait la fenêtre.
-const TEXT_MAX: u64 = 1 << 20;
-
 /// `root` : dossier du projet.
 pub fn markdown(file: &Path, root: &Path) -> Result<Vec<markdown::Block>, String> {
     guarded(file, || {
-        if file.metadata().map_err(unreadable)?.len() > TEXT_MAX {
+        if file.metadata().map_err(unreadable)?.len() > documents::TEXT_MAX {
             return Err(too_long());
         }
         let bytes = std::fs::read(file).map_err(unreadable)?;
@@ -219,7 +216,7 @@ mod tests {
     use super::*;
 
     fn document(path: &Path) -> Document {
-        Document { path: path.into(), name: String::new(), place: String::new(), kind: documents::kind(path).unwrap(), size: 0, modified: None }
+        Document { path: path.into(), name: String::new(), place: String::new(), folder: String::new(), kind: documents::kind(path).unwrap(), size: 0, modified: None }
     }
 
     #[test]

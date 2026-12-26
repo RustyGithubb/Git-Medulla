@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/hub-core", "crates/hub-app"]
+members = ["crates/hub-core", "crates/hub-app", "crates/hub-cli"]
 
 [workspace.package]
 version = "0.1.0"

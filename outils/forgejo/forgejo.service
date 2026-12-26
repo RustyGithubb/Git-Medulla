@@ -1,0 +1,28 @@
+# Forgejo : démarre avec le serveur et redémarre tout seul s'il plante.
+# À copier dans /etc/systemd/system/forgejo.service.
+[Unit]
+Description=Forgejo (projets Git)
+After=network.target
+
+[Service]
+Type=exec
+User=git
+Group=git
+WorkingDirectory=/var/lib/forgejo
+RuntimeDirectory=forgejo
+Environment=USER=git HOME=/var/lib/forgejo FORGEJO_WORK_DIR=/var/lib/forgejo
+ExecStart=/usr/local/bin/forgejo web --config /etc/forgejo/app.ini
+Restart=always
+RestartSec=2s
+# Laisse le temps de finir un envoi en cours.
+TimeoutStopSec=60s
+
+# Forgejo ne peut écrire que dans son dossier, et ne voit pas les dossiers personnels.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/forgejo
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

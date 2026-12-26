@@ -1,6 +1,6 @@
 //! Documents d'un projet : une rangée de pages A4 à défilement horizontal.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,16 +9,17 @@ use eframe::egui::{self, Color32, CornerRadius, FontId, Key as Touch, Rect, Rich
 use hub_core::documents::{self, Document, Index, Kind};
 
 use super::ago;
+use super::filing::Ask;
 use super::project::since;
 use crate::jobs::{Job, Poll};
 use crate::render::{self, Key, Preview, Previews};
 use crate::{icons, theme, widgets};
 
-const PAGE: Vec2 = vec2(144.0, 204.0);
-const PAGE_NARROW: Vec2 = vec2(100.0, 141.0);
-const GAP: f32 = 12.0;
+const PAGE: Vec2 = vec2(153.0, 216.0);
+const PAGE_NARROW: Vec2 = vec2(134.0, 189.0);
+const GAP: f32 = theme::GAP_INSET;
 /// Nom et date sous la page.
-const CAPTION: f32 = 34.0;
+const CAPTION: f32 = theme::GAP_ICON + 18.0 + theme::GAP_TIGHT + 14.0;
 /// Défilement d'un clic sur une flèche.
 const STEP: f32 = 420.0;
 /// Aperçus gardés en mémoire, en plus de ceux à l'écran.
@@ -35,6 +36,8 @@ pub(super) struct Docs {
     stop: Arc<AtomicBool>,
     pub index: Option<Index>,
     query: String,
+    /// Sous-dossier montré, vide pour `Docs`.
+    pub folder: String,
     previews: Previews,
     /// `None` : demandé, pas encore reçu.
     ready: HashMap<Key, Option<Result<Shown, String>>>,
@@ -52,8 +55,12 @@ impl Drop for Docs {
     }
 }
 
-pub(super) struct Chosen {
-    pub document: Document,
+pub(super) enum Chosen {
+    Document(Document),
+    New,
+    Folder,
+    Edit(Document),
+    File(Document, Ask),
 }
 
 impl Docs {
@@ -64,6 +71,7 @@ impl Docs {
             stop: Arc::default(),
             index: None,
             query: String::new(),
+            folder: String::new(),
             previews: Previews::start(ctx),
             ready: HashMap::new(),
             scroll: 0.0,
@@ -111,59 +119,118 @@ impl Docs {
         self.index.iter().flat_map(|i| &i.documents).filter(move |d| documents::matches(&d.name, query))
     }
 
+    /// Tous les sous-dossiers, ceux du dessus compris, dans l'ordre.
+    pub fn folders(&self) -> Vec<String> {
+        let mut all = BTreeSet::new();
+        for d in self.index.iter().flat_map(|i| &i.documents) {
+            let ends = d.folder.match_indices('/').map(|m| m.0).chain([d.folder.len()]);
+            all.extend(ends.map(|e| d.folder[..e].to_owned()).filter(|f| !f.is_empty()));
+        }
+        all.into_iter().collect()
+    }
+
+    /// Sous-dossiers directs de `folder`, avec le nombre de documents de chacun.
+    fn inside(&self, folder: &str) -> BTreeMap<String, usize> {
+        let mut found = BTreeMap::new();
+        for d in self.index.iter().flat_map(|i| &i.documents) {
+            if let Some(name) = below(folder, &d.folder).and_then(|rest| rest.split('/').next()).filter(|n| !n.is_empty()) {
+                *found.entry(name.to_owned()).or_insert(0) += 1;
+            }
+        }
+        found
+    }
+
     /// Renvoie le document à ouvrir.
     pub fn show(&mut self, ui: &mut egui::Ui) -> Option<Chosen> {
         let narrow = ui.ctx().content_rect().width() < theme::NARROW_W;
         let page = if narrow { PAGE_NARROW } else { PAGE };
-        self.header(ui);
+        let mut chosen = self.header(ui).then_some(Chosen::Folder);
         let Some(index) = &self.index else {
             ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(14.0));
+                ui.add(egui::Spinner::new().size(theme::ICON));
                 ui.label(RichText::new(t!("Recherche des documents…", "Looking for documents…")).color(theme::TEXT_MUTED()));
             });
-            return None;
+            return chosen;
         };
         let partial = index.partial;
-        let list: Vec<Document> = self.found(&self.query).cloned().collect();
-        if list.is_empty() {
-            let text = if self.query.trim().is_empty() {
-                t!("Aucun document dans ce projet.", "No document in this project.")
-            } else {
-                t!("Aucun document ne porte ce nom.", "No document has this name.")
-            };
-            empty(ui, text);
-            self.room = (false, false);
+        // Le dossier montré a pu se vider.
+        if !self.folder.is_empty() && !index.documents.iter().any(|d| below(&self.folder, &d.folder).is_some()) {
+            self.folder.clear();
         }
-        let mut chosen = None;
-        if !list.is_empty() {
-            let area = egui::ScrollArea::horizontal().id_salt("rangee").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
-            let out = area.show(ui, |ui| {
-                let scroll = std::mem::take(&mut self.scroll);
-                if scroll != 0.0 {
-                    ui.scroll_with_delta(vec2(-scroll, 0.0));
-                }
-                // Place de l'anneau de focus.
-                egui::Frame::new().inner_margin(4).show(ui, |ui| ui.horizontal_top(|ui| chosen = self.pages(ui, &list, page)));
+        // Une recherche regarde partout.
+        let searching = !self.query.trim().is_empty();
+        let list: Vec<Document> = self.found(&self.query).filter(|d| searching || d.folder == self.folder).cloned().collect();
+        let folders = if searching { BTreeMap::new() } else { self.inside(&self.folder) };
+        // La zone déborde de la place de l'anneau de focus, qu'elle couperait sinon.
+        const RING: f32 = 4.0;
+        let place = ui.available_rect_before_wrap();
+        let mut wide = ui.new_child(egui::UiBuilder::new().max_rect(place.expand2(vec2(RING, 0.0))).id_salt("rangee"));
+        let area = egui::ScrollArea::horizontal().id_salt("rangee").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+        let out = area.show(&mut wide, |ui| {
+            let scroll = std::mem::take(&mut self.scroll);
+            if scroll != 0.0 {
+                ui.scroll_with_delta(vec2(-scroll, 0.0));
+            }
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(RING as i8, 0)).show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = GAP;
+                    if new(ui, page) {
+                        chosen = Some(Chosen::New);
+                    }
+                    for (name, n) in &folders {
+                        if folder(ui, page, name, *n) {
+                            self.folder = if self.folder.is_empty() { name.clone() } else { format!("{}/{name}", self.folder) };
+                            self.scroll = f32::MIN / 4.0;
+                        }
+                    }
+                    if list.is_empty() {
+                        self.returning = None;
+                    } else if let Some(c) = self.pages(ui, &list, page) {
+                        chosen = Some(c);
+                    }
+                });
             });
-            let (at, width) = (out.state.clamped_offset().x, out.inner_rect.width());
-            self.room = (at > 0.5, at + width < out.content_size.x - 0.5);
+        });
+        let (at, width) = (out.state.clamped_offset().x, out.inner_rect.width());
+        let room = (at > 0.5, at + width < out.content_size.x - 0.5);
+        if room != self.room {
+            self.room = room;
+            ui.ctx().request_repaint();
         }
+        ui.advance_cursor_after_rect(Rect::from_min_size(place.min, vec2(place.width(), out.content_size.y)));
         if partial {
             ui.label(RichText::new(t!("Liste incomplète : un dossier est illisible, ou il y a trop de documents.", "Incomplete list.")).small().color(theme::TEXT_FAINT()));
         }
         chosen
     }
 
-    fn header(&mut self, ui: &mut egui::Ui) {
+    /// Vrai pour ouvrir le dossier `Docs`.
+    fn header(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut folder = false;
         ui.horizontal(|ui| {
-            ui.set_min_height(30.0);
-            icons::show(ui, &icons::DOCUMENT, 16.0, theme::TEXT_MUTED());
-            ui.label(RichText::new(t!("Documents", "Documents")).font(theme::title_font(15.0)));
+            ui.set_min_height(theme::ROW);
+            icons::show(ui, &icons::DOCUMENT, theme::ICON_BIG, theme::ACCENT());
+            if self.folder.is_empty() {
+                ui.label(RichText::new(t!("Documents", "Documents")).font(theme::title_font(theme::SECTION)));
+            } else {
+                self.path(ui);
+            }
+            folder = icons::small_button(ui, &icons::FOLDER, t!("Ouvrir le dossier Docs : ce qu'il contient apparaît ici", "Open the Docs folder: its content appears here"), true)
+                .clicked();
+            ui.spacing_mut().item_spacing.x = GAP;
             // Recherche puis flèches, dans l'ordre de Tab.
-            const FIELD: f32 = 160.0;
-            ui.add_space((ui.available_width() - FIELD - 2.0 * 28.0 - 2.0 * ui.spacing().item_spacing.x - 4.0).max(0.0));
+            const FIELD: f32 = 144.0;
+            if self.index.as_ref().is_none_or(|i| i.documents.is_empty()) {
+                return;
+            }
+            let arrows = self.room.0 || self.room.1;
+            let used = FIELD + if arrows { 2.0 * (theme::ROW + ui.spacing().item_spacing.x) } else { 0.0 };
+            ui.add_space((ui.available_width() - used).max(0.0));
             if widgets::search_field(ui, &mut self.query, FIELD, t!("Rechercher par nom (Ctrl+F)", "Search by name (Ctrl+F)")).changed() {
                 self.scroll = f32::MIN / 4.0;
+            }
+            if !arrows {
+                return;
             }
             for (icon, label, room, step) in [(&icons::BACK, t!("Précédents", "Previous"), self.room.0, -STEP), (&icons::NEXT, t!("Suivants", "Next"), self.room.1, STEP)] {
                 if icons::small_button(ui, icon, label, room).clicked() {
@@ -171,10 +238,42 @@ impl Docs {
                 }
             }
         });
+        folder
+    }
+
+    /// Chemin du dossier montré : chaque nom y ramène.
+    fn path(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing.x = theme::GAP_TIGHT;
+        let mut to = None;
+        let names: Vec<&str> = self.folder.split('/').collect();
+        for (i, name) in std::iter::once(t!("Documents", "Documents")).chain(names.iter().copied()).enumerate() {
+            // Chemin profond : seuls le début et les deux derniers noms, pour laisser sa place à la recherche.
+            if i > 0 && i + 1 < names.len() {
+                continue;
+            }
+            if i > 0 {
+                icons::show(ui, &icons::NEXT, theme::ICON, theme::TEXT_MUTED());
+            }
+            let last = i == names.len();
+            let text = RichText::new(name).font(theme::title_font(theme::SECTION)).color(if last { theme::TEXT() } else { theme::TEXT_MUTED() });
+            if last {
+                ui.add(egui::Label::new(text).truncate());
+            } else {
+                let resp = ui.add(egui::Label::new(text).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
+                theme::focus_ring(ui.painter(), &resp, resp.rect, 3);
+                if resp.clicked() {
+                    to = Some(names[..i].join("/"));
+                }
+            }
+        }
+        if let Some(to) = to {
+            self.folder = to;
+            self.scroll = f32::MIN / 4.0;
+        }
+        ui.spacing_mut().item_spacing.x = theme::GAP;
     }
 
     fn pages(&mut self, ui: &mut egui::Ui, list: &[Document], page: Vec2) -> Option<Chosen> {
-        ui.spacing_mut().item_spacing.x = GAP;
         let mut chosen = None;
         let mut focused = None;
         let mut places = Vec::with_capacity(list.len());
@@ -212,8 +311,34 @@ impl Docs {
             if d.kind == Kind::Other {
                 tip += t!("\nS'ouvre avec l'application par défaut", "\nOpens with the default app");
             }
+            tip += t!("\nClic droit, ou F2 renommer, F6 déplacer, Suppr", "\nRight click, or F2 rename, F6 move, Del");
+            if resp.has_focus() {
+                let hit = |key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
+                if hit(Touch::F2) {
+                    chosen = Some(Chosen::File(d.clone(), Ask::Rename));
+                } else if hit(Touch::F6) {
+                    chosen = Some(Chosen::File(d.clone(), Ask::Move));
+                } else if hit(Touch::Delete) {
+                    chosen = Some(Chosen::File(d.clone(), Ask::Delete));
+                }
+            }
+            resp.context_menu(|ui| {
+                ui.spacing_mut().item_spacing.y = theme::GAP_TIGHT;
+                let all = [
+                    (d.kind == Kind::Markdown, &icons::PENCIL, t!("Modifier", "Edit"), Chosen::Edit(d.clone())),
+                    (true, &icons::DOCUMENT, t!("Renommer", "Rename"), Chosen::File(d.clone(), Ask::Rename)),
+                    (true, &icons::FOLDER, t!("Déplacer", "Move"), Chosen::File(d.clone(), Ask::Move)),
+                    (true, &icons::TRASH, t!("Supprimer", "Delete"), Chosen::File(d.clone(), Ask::Delete)),
+                ];
+                for (_, icon, label, what) in all.into_iter().filter(|a| a.0) {
+                    if widgets::item(ui, icon, label, "") {
+                        chosen = Some(what);
+                        ui.close();
+                    }
+                }
+            });
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {
-                chosen = Some(Chosen { document: d.clone() });
+                chosen = Some(Chosen::Document(d.clone()));
             }
         }
         self.returning = None;
@@ -247,6 +372,15 @@ impl Docs {
     }
 }
 
+/// Reste du chemin `folder` une fois dans `above`. `None` : ailleurs.
+fn below<'a>(above: &str, folder: &'a str) -> Option<&'a str> {
+    if above.is_empty() {
+        return Some(folder);
+    }
+    let rest = folder.strip_prefix(above)?;
+    if rest.is_empty() { Some(rest) } else { rest.strip_prefix('/') }
+}
+
 pub(super) fn date(d: &Document) -> String {
     d.modified.map(|t| ago(since(t))).unwrap_or_default()
 }
@@ -276,22 +410,20 @@ fn paint(ui: &egui::Ui, rect: Rect, page: Vec2, d: &Document, date: &str, previe
         Some(Err(cause)) => {
             border = theme::DANGER();
             p.rect_filled(sheet, RADIUS, theme::SURFACE_HI());
-            icons::paint(&p, Rect::from_center_size(at(-34.0), Vec2::splat(32.0)), &icons::WARNING, theme::DANGER());
-            p.text(at(4.0), egui::Align2::CENTER_CENTER, t!("Illisible", "Unreadable"), theme::title_font(16.0), theme::TEXT());
-            let cause = p.layout(cause.clone(), FontId::proportional(12.0), theme::TEXT_MUTED(), page.x - 12.0);
-            p.galley(at(20.0) - vec2(cause.size().x / 2.0, 0.0), cause, theme::TEXT_MUTED());
+            icons::paint(&p, Rect::from_center_size(at(-theme::GAP_PART), Vec2::splat(theme::GAP_PART)), &icons::WARNING, theme::DANGER());
+            p.text(at(theme::GAP_ICON), egui::Align2::CENTER_CENTER, t!("Illisible", "Unreadable"), theme::title_font(theme::BODY), theme::TEXT());
+            let cause = p.layout(cause.clone(), FontId::proportional(theme::DETAIL), theme::TEXT_MUTED(), page.x - 2.0 * theme::GAP);
+            p.galley(at(theme::GAP_BLOCK) - vec2(cause.size().x / 2.0, 0.0), cause, theme::TEXT_MUTED());
         }
         None if d.kind == Kind::Other => {
             p.rect_filled(sheet, RADIUS, theme::SURFACE_HI());
-            icons::paint(&p, Rect::from_center_size(at(-34.0), Vec2::splat(32.0)), &icons::DOCUMENT, theme::TEXT_MUTED());
+            icons::paint(&p, Rect::from_center_size(at(-theme::GAP_PART), Vec2::splat(theme::GAP_PART)), &icons::DOCUMENT, theme::TEXT_MUTED());
             let ext = d.path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-            p.text(at(4.0), egui::Align2::CENTER_CENTER, format!(".{ext}"), theme::title_font(16.0), theme::TEXT());
-            p.text(at(28.0), egui::Align2::CENTER_CENTER, t!("Sans aperçu", "No preview"), FontId::proportional(12.0), theme::TEXT_MUTED());
+            p.text(at(theme::GAP_ICON), egui::Align2::CENTER_CENTER, format!(".{ext}"), theme::title_font(theme::BODY), theme::TEXT());
         }
         None => {
             p.rect_filled(sheet, RADIUS, theme::SURFACE_HI());
-            egui::Spinner::new().paint_at(ui, Rect::from_center_size(at(-12.0), Vec2::splat(20.0)));
-            p.text(at(16.0), egui::Align2::CENTER_CENTER, t!("Aperçu en cours…", "Preview in progress…"), FontId::proportional(12.0), theme::TEXT_MUTED());
+            egui::Spinner::new().paint_at(ui, Rect::from_center_size(sheet.center(), Vec2::splat(theme::ICON_BIG)));
         }
     }
     if resp.hovered() {
@@ -306,8 +438,8 @@ fn paint(ui: &egui::Ui, rect: Rect, page: Vec2, d: &Document, date: &str, previe
         job.wrap = egui::text::TextWrapping::truncate_at_width(page.x);
         ui.painter().galley(pos2(sheet.left(), sheet.bottom() + y), ui.painter().layout_job(job), color);
     };
-    line(&d.name, 12.0, theme::TEXT(), 4.0);
-    line(date, 11.0, theme::TEXT_MUTED(), 20.0);
+    line(&d.name, theme::BODY, theme::TEXT(), theme::GAP_ICON);
+    line(date, theme::DETAIL, theme::TEXT_MUTED(), theme::GAP_ICON + 18.0 + theme::GAP_TIGHT);
 }
 
 /// Début du texte, sans les signes de mise en forme : titres en gras, puces.
@@ -324,10 +456,10 @@ fn markdown(text: &str, width: f32) -> egui::text::LayoutJob {
         let title = line.trim_start_matches('#');
         let is_title = !code && title.len() < line.len() && title.starts_with(' ');
         let (font, text) = if is_title {
-            (theme::title_font(if line.starts_with("# ") { 11.0 } else { 8.5 }), title.trim().to_owned())
+            (theme::title_font(if line.starts_with("# ") { 16.5 } else { 12.75 }), title.trim().to_owned())
         } else {
             let bullet = ["- ", "* ", "+ "].iter().find_map(|b| line.strip_prefix(b)).map(|l| format!("• {l}"));
-            (FontId::proportional(7.0), bullet.unwrap_or_else(|| line.to_owned()))
+            (FontId::proportional(10.5), bullet.unwrap_or_else(|| line.to_owned())) // hors échelle : aperçu
         };
         let text = if code { text } else { text.replace("**", "").replace('`', "") };
         job.append(&(text + "\n"), 0.0, egui::TextFormat::simple(font, theme::BG()));
@@ -335,15 +467,51 @@ fn markdown(text: &str, width: f32) -> egui::text::LayoutJob {
     job
 }
 
-/// Cadre pointillé.
-fn empty(ui: &mut egui::Ui, text: &str) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
-    let r = rect.shrink(1.0);
+/// Page vide « + », la première de la rangée. Vrai au clic.
+fn new(ui: &mut egui::Ui, page: Vec2) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(page + vec2(0.0, CAPTION), Sense::click());
+    if resp.gained_focus() {
+        ui.scroll_to_rect(rect.expand(4.0), None);
+    }
+    let label = t!("Nouveau document", "New document");
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let sheet = Rect::from_min_size(rect.min, page);
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(sheet, 3, theme::SURFACE_HI());
+    }
+    let r = sheet.shrink(0.5);
     let path = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
-    ui.painter().extend(Shape::dashed_line(&path, Stroke::new(1.0, theme::CONTROL_BORDER()), 4.0, 4.0));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::centered_and_justified(egui::Direction::TopDown)), |ui| {
-        ui.label(RichText::new(text).color(theme::TEXT_MUTED()));
-    });
+    let ink = if resp.hovered() { theme::TEXT() } else { theme::CONTROL_BORDER() };
+    p.extend(Shape::dashed_line(&path, Stroke::new(1.0, ink), 4.0, 4.0));
+    icons::paint(p, Rect::from_center_size(sheet.center(), Vec2::splat(theme::GAP_PART)), &icons::PLUS, theme::TEXT());
+    p.text(sheet.left_bottom() + vec2(0.0, theme::GAP_ICON), egui::Align2::LEFT_TOP, t!("Nouveau", "New"), FontId::proportional(theme::BODY), theme::TEXT());
+    theme::focus_ring(p, &resp, sheet, 3);
+    resp.on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// Un sous-dossier. Vrai au clic.
+fn folder(ui: &mut egui::Ui, page: Vec2, name: &str, n: usize) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(page + vec2(0.0, CAPTION), Sense::click());
+    if resp.gained_focus() {
+        ui.scroll_to_rect(rect.expand(4.0), None);
+    }
+    let count = if n > 1 { t!(format!("{n} documents"), format!("{n} documents")) } else { t!("1 document", "1 document").to_owned() };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!(format!("Dossier {name}, {count}"), format!("Folder {name}, {count}"))));
+    let sheet = Rect::from_min_size(rect.min, page);
+    let p = ui.painter();
+    let (fill, border) = if resp.hovered() { (theme::SURFACE_HI(), theme::TEXT()) } else { (theme::SURFACE(), theme::BORDER()) };
+    p.rect(sheet, 3, fill, Stroke::new(1.0, border), StrokeKind::Inside);
+    icons::paint(p, Rect::from_center_size(sheet.center(), Vec2::splat(theme::ICON_HUGE)), &icons::FOLDER, theme::TEXT_MUTED());
+    let line = |text: &str, size: f32, color: Color32, y: f32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), FontId::proportional(size), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(page.x);
+        p.galley(pos2(sheet.left(), sheet.bottom() + y), p.layout_job(job), color);
+    };
+    line(name, theme::BODY, theme::TEXT(), theme::GAP_ICON);
+    line(&count, theme::DETAIL, theme::TEXT_MUTED(), theme::GAP_ICON + 18.0 + theme::GAP_TIGHT);
+    theme::focus_ring(p, &resp, sheet, 3);
+    resp.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 #[cfg(test)]
@@ -351,9 +519,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sous_dossiers() {
+        let at = |folder: &str| Document { path: PathBuf::new(), name: String::new(), place: String::new(), folder: folder.into(), kind: Kind::Other, size: 0, modified: None };
+        let mut docs = Docs::new(&egui::Context::default(), Path::new("/absent/a.uproject"));
+        docs.index = Some(Index { documents: ["", "Niveaux/Port", "Niveaux", "Niveaux bis", "Réunions"].map(at).into(), partial: false });
+        assert_eq!(docs.folders(), ["Niveaux", "Niveaux bis", "Niveaux/Port", "Réunions"]);
+        assert_eq!(docs.inside("").into_iter().collect::<Vec<_>>(), [("Niveaux".into(), 2), ("Niveaux bis".into(), 1), ("Réunions".into(), 1)]);
+        assert_eq!(docs.inside("Niveaux").into_iter().collect::<Vec<_>>(), [("Port".into(), 1)]);
+    }
+
+    #[test]
     fn debut_de_markdown_sans_signes() {
         let job = markdown("# Forêt\n\n- **un** `deux`\n```\n# pas un titre\n```\n#hashtag\n## Fin", 100.0);
         assert_eq!(job.text, "Forêt\n\n• un deux\n# pas un titre\n#hashtag\nFin\n");
-        assert_eq!(job.sections[0].format.font_id.size, 11.0);
+        assert_eq!(job.sections[0].format.font_id.size, 16.5);
     }
 }

@@ -5,7 +5,7 @@ use std::io::{self, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -28,8 +28,27 @@ pub enum Kind {
     DiskFull,
     MissingLfs,
     Quota,
+    /// Le projet a changé depuis ce qui a été montré.
+    Changed,
+    /// Fichiers changés ici et sur le serveur.
+    Conflict,
+    /// Unreal est ouvert sur ce projet.
+    InUse,
+    /// Nom ou e-mail manquant pour signer une version.
+    Signature,
+    /// Fichier réservé par quelqu'un d'autre.
+    Taken,
+    /// Version d'ici plus ancienne que celle du serveur.
+    Outdated,
+    /// Changements d'ici pas encore envoyés.
+    Unsent,
+    /// Jeton du compte illisible, ou session à refaire.
+    Account,
     Other,
 }
+
+/// Donne le jeton du compte pour ce serveur, écrit comme par `origin` ; `None` : aucun compte. Peut bloquer.
+pub type Token = Box<dyn FnOnce(&str) -> Result<Option<String>, Failure> + Send>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
@@ -38,7 +57,7 @@ pub struct Failure {
 }
 
 impl Failure {
-    fn new(kind: Kind, detail: impl std::fmt::Display) -> Failure {
+    pub(super) fn new(kind: Kind, detail: impl std::fmt::Display) -> Failure {
         let message = match kind {
             Kind::Cancelled => "Opération annulée.",
             Kind::Busy => "Une autre opération est en cours sur ce projet. Attends qu'elle se termine, puis réessaie.",
@@ -47,9 +66,31 @@ impl Failure {
             Kind::DiskFull => "Le disque est plein. Libère de la place, puis réessaie.",
             Kind::MissingLfs => "Git LFS est introuvable. Installe-le, puis relance le Hub.",
             Kind::Quota => "L'espace réservé aux gros fichiers est épuisé sur le serveur. Augmente-le ou libère de la place.",
+            Kind::Changed => "Le projet a changé entre-temps. Vérifie la liste, puis recommence.",
+            Kind::Conflict => "Des fichiers ont changé ici et sur le serveur. Récupère d'abord : rien n'a été remplacé.",
+            Kind::InUse => "Unreal est ouvert sur ce projet. Ferme-le, puis réessaie.",
+            Kind::Signature => "Ton nom ou ton e-mail manque pour signer les versions. Remplis-les dans le Compte.",
+            Kind::Taken => "Ce fichier est réservé par quelqu'un d'autre.",
+            Kind::Outdated => "Le serveur a une version plus récente. Récupère d'abord.",
+            Kind::Unsent => "Des changements ne sont pas encore envoyés. Envoie-les d'abord.",
+            Kind::Account => "Le Hub n'a pas pu utiliser ton compte. Ouvre le Compte pour te reconnecter.",
             Kind::Other => "L'opération a échoué. Copie le détail pour chercher la cause.",
         };
         Failure { kind, error: Error::new(message, detail) }
+    }
+}
+
+impl Failure {
+    pub(super) fn from_io(e: io::Error, what: &str) -> Failure {
+        let kind = if matches!(e.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded) { Kind::DiskFull } else { Kind::Other };
+        Failure::new(kind, format!("{what} : {e}"))
+    }
+}
+
+impl From<crate::github::Failure> for Failure {
+    fn from(f: crate::github::Failure) -> Failure {
+        let kind = if f.kind == crate::github::Kind::Offline { Kind::Offline } else { Kind::Account };
+        Failure { kind, error: f.error }
     }
 }
 
@@ -77,6 +118,8 @@ pub enum Step {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Progress {
+    /// Pour une opération en plusieurs temps : 1, 2, 3. Sinon 0.
+    pub stage: u8,
     pub step: Step,
     /// Avancement de l'étape, pas de l'opération entière.
     pub percent: Option<u8>,
@@ -88,6 +131,8 @@ pub struct Progress {
 /// Ce que Git a le droit de faire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Access {
+    /// Comme `Server`, dans un dossier qui n'est pas un dépôt.
+    Outside,
     /// Parler au serveur, sans toucher aux fichiers du projet.
     Server,
     /// Écrire aussi les fichiers du projet : le filtre standard de LFS est actif.
@@ -110,7 +155,21 @@ pub struct Operation<T> {
 impl<T: Send + 'static> Operation<T> {
     /// Lance `work` dans un fil à part. `notify` est appelé à chaque nouveauté à lire.
     pub(super) fn start(dir: &Path, notify: impl Fn() + Send + 'static, work: impl FnOnce(&mut Context) -> Result<T, Failure> + Send + 'static) -> Result<Operation<T>, Failure> {
-        let busy = Busy::take(dir)?;
+        let root = Busy::root(dir);
+        Operation::launch(root, notify, work)
+    }
+
+    /// Pour un dossier qui n'existe pas encore : un dépôt qui l'entoure reste libre.
+    pub(super) fn start_new(
+        dir: &Path,
+        notify: impl Fn() + Send + 'static,
+        work: impl FnOnce(&mut Context) -> Result<T, Failure> + Send + 'static,
+    ) -> Result<Operation<T>, Failure> {
+        Operation::launch(dir.to_path_buf(), notify, work)
+    }
+
+    fn launch(root: PathBuf, notify: impl Fn() + Send + 'static, work: impl FnOnce(&mut Context) -> Result<T, Failure> + Send + 'static) -> Result<Operation<T>, Failure> {
+        let busy = Busy::take(root)?;
         let (tx, events) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
@@ -119,11 +178,13 @@ impl<T: Send + 'static> Operation<T> {
             .spawn(move || {
                 let notify = &notify;
                 let progress = tx.clone();
+                let stage = Arc::new(AtomicU8::new(0));
+                let current = stage.clone();
                 let send = move |p| {
-                    let _ = progress.send(Event::Progress(p));
+                    let _ = progress.send(Event::Progress(Progress { stage: current.load(Ordering::Relaxed), ..p }));
                     notify();
                 };
-                let mut context = Context { cancel: flag, progress: Box::new(send), secrets: Vec::new(), protocols: "https:ssh" };
+                let mut context = Context { stage, cancel: flag, progress: Box::new(send), secrets: Vec::new(), token: None, protocols: "https:ssh", lock: None };
                 let done = catch_unwind(AssertUnwindSafe(|| work(&mut context))).unwrap_or_else(|_| Err(Failure::new(Kind::Other, "arrêt imprévu de l'opération")));
                 drop(context);
                 // Libéré avant d'annoncer la fin : l'interface peut enchaîner aussitôt.
@@ -174,10 +235,13 @@ static BUSY: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
 struct Busy(PathBuf);
 
 impl Busy {
-    fn take(dir: &Path) -> Result<Busy, Failure> {
+    fn root(dir: &Path) -> PathBuf {
         let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
         // Deux projets d'un même dépôt partagent son `.git`.
-        let root = dir.ancestors().find(|d| d.join(".git").exists()).unwrap_or(&dir).to_path_buf();
+        dir.ancestors().find(|d| d.join(".git").exists()).unwrap_or(&dir).to_path_buf()
+    }
+
+    fn take(root: PathBuf) -> Result<Busy, Failure> {
         let mut busy = BUSY.lock().unwrap_or_else(PoisonError::into_inner);
         if !busy.get_or_insert_default().insert(root.clone()) {
             return Err(Failure::new(Kind::Busy, format!("{} : opération déjà en cours", root.display())));
@@ -196,25 +260,118 @@ impl Drop for Busy {
 
 /// Ce dont dispose une opération pendant son travail.
 pub(super) struct Context<'a> {
+    stage: Arc<AtomicU8>,
     cancel: Arc<AtomicBool>,
     progress: Box<dyn Fn(Progress) + 'a>,
     /// À retirer de tout détail d'erreur.
     secrets: Vec<String>,
-    protocols: &'static str,
+    /// Serveur et jeton : Git ne le donne qu'à ce serveur.
+    token: Option<(String, String)>,
+    pub(super) protocols: &'static str,
+    /// Verrou entre plusieurs Hub, gardé aussi par le Git qui écrit les fichiers : il tient tant que Git vit.
+    pub(super) lock: Option<std::fs::File>,
+}
+
+impl Drop for Context<'_> {
+    fn drop(&mut self) {
+        self.unlock();
+    }
 }
 
 impl Context<'_> {
     /// À appeler entre deux étapes d'une opération.
-    fn check(&self) -> Result<(), Failure> {
+    pub(super) fn check(&self) -> Result<(), Failure> {
         if self.cancel.load(Ordering::Relaxed) { Err(Failure::new(Kind::Cancelled, "annulé")) } else { Ok(()) }
+    }
+
+    /// Grande étape en cours, jointe à chaque progression.
+    pub(super) fn stage(&self, n: u8) {
+        self.stage.store(n, Ordering::Relaxed);
+    }
+
+    /// Annonce une étape que Git ne nomme pas.
+    pub(super) fn step(&self, step: Step) {
+        (self.progress)(Progress { step, ..Default::default() });
+    }
+
+    /// Git se présentera au serveur d'`address` avec le compte que `token` donne pour lui, s'il en a un.
+    /// Sinon, ou hors HTTPS, les réglages Git de l'utilisateur servent.
+    pub(super) fn sign_in(&mut self, address: &str, token: Token) -> Result<(), Failure> {
+        let Some(origin) = super::origin(address) else { return Ok(()) };
+        let host = origin.clone();
+        // À part : le coffre peut attendre un mot de passe, et l'annulation doit rester immédiate.
+        let (tx, answer) = channel();
+        std::thread::spawn(move || tx.send(token(&host)));
+        let token = loop {
+            self.check()?;
+            match answer.recv_timeout(TICK) {
+                Ok(token) => break token?,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Err(Failure::new(Kind::Account, "arrêt imprévu de la lecture du jeton")),
+            }
+        };
+        if let Some(token) = token {
+            self.secrets.push(token.clone());
+            self.token = Some((origin, token));
+        }
+        Ok(())
     }
 
     /// Lance Git et attend sa fin. Rend sa sortie.
     pub(super) fn git(&self, dir: &Path, access: Access, args: &[&str]) -> Result<Vec<u8>, Failure> {
+        self.git_with(dir, access, args, &[], Vec::new())
+    }
+
+    /// Comme `git`, avec des variables et une entrée, par exemple une longue liste de fichiers.
+    pub(super) fn git_with(&self, dir: &Path, access: Access, args: &[&str], env: &[(&str, &str)], input: Vec<u8>) -> Result<Vec<u8>, Failure> {
         self.check()?;
-        let mut command = command(dir, access, args, self.protocols)?;
-        let child = command.spawn().map_err(start_error)?;
-        self.follow(child, args[0])
+        let mut command = command(dir, access, args, self.protocols, self.token.as_ref())?;
+        command.envs(env.iter().copied());
+        if !input.is_empty() {
+            command.stdin(std::process::Stdio::piped());
+        } else if access == Access::Write
+            && let Some(lock) = self.lock.as_ref().and_then(|l| l.try_clone().ok())
+        {
+            command.stdin(lock);
+        }
+        let mut child = command.spawn().map_err(start_error)?;
+        if let Some(mut stdin) = child.stdin.take() {
+            // À part : Git peut répondre avant d'avoir tout lu.
+            std::thread::spawn(move || io::Write::write_all(&mut stdin, &input));
+        }
+        self.follow(child, &format!("git {}", args[0]))
+    }
+
+    /// Lâche le verrou du projet.
+    pub(super) fn unlock(&mut self) {
+        // Fermer ne suffit pas : un programme lancé au même instant peut avoir hérité du fichier et garder le verrou.
+        if let Some(lock) = self.lock.take() {
+            let _ = lock.unlock();
+        }
+    }
+
+    /// Les demandes d'annulation sont ignorées à partir d'ici.
+    /// Rend l'ancien réglage, à remettre avec `resume` si la suite peut être annulée.
+    pub(super) fn finish_anyway(&mut self) -> Arc<AtomicBool> {
+        std::mem::take(&mut self.cancel)
+    }
+
+    pub(super) fn resume(&mut self, cancel: Arc<AtomicBool>) {
+        self.cancel = cancel;
+    }
+
+    /// Lance un autre programme que Git et attend sa fin. Tout ce qu'il dit va dans `log`.
+    pub(super) fn program(&self, mut command: Command, name: &str, log: &Path) -> Result<(), Failure> {
+        self.check()?;
+        let out = std::fs::File::create(log).and_then(|f| Ok((f.try_clone()?, f))).map_err(|e| Failure::from_io(e, "journal"))?;
+        command.stdin(std::process::Stdio::null()).stdout(out.0).stderr(out.1);
+        // Son propre groupe : l'annulation arrête aussi les programmes qu'il lance.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        let child = command.spawn().map_err(|e| Failure::from_io(e, name))?;
+        self.follow(child, name).map(drop)
     }
 
     fn follow(&self, child: Child, name: &str) -> Result<Vec<u8>, Failure> {
@@ -249,7 +406,7 @@ impl Context<'_> {
         }
         let Some(status) = ended else {
             tree.stop();
-            return Err(Failure::new(Kind::Cancelled, format!("git {name} : annulé")));
+            return Err(Failure::new(Kind::Cancelled, format!("{name} : annulé")));
         };
         // Ce qui restait dans les tubes. Un programme laissé en arrière-plan peut les garder ouverts.
         let end = Instant::now() + Duration::from_secs(2);
@@ -261,7 +418,7 @@ impl Context<'_> {
             return Ok(stdout);
         }
         let text = messages.finish();
-        Err(Failure::new(classify(&text), format!("git {name} : {status} : {}", redact(&text, &self.secrets))))
+        Err(Failure::new(classify(&text), format!("{name} : {status} : {}", redact(&text, &self.secrets))))
     }
 }
 
@@ -279,14 +436,26 @@ fn read(mut from: impl Read + Send + 'static, is_error: bool, to: Sender<(bool, 
     });
 }
 
-fn command(dir: &Path, access: Access, args: &[&str], protocols: &str) -> Result<Command, Failure> {
-    let git = Git::new(dir)?;
-    refuse_programs(&git, access)?;
+/// Répond à Git avec le jeton, lu dans l'environnement : rien sur la ligne de commande ni sur le disque.
+/// Git le lance avec son propre shell, y compris sous Windows, et seulement pour le serveur du compte.
+/// GitHub et Forgejo ne regardent pas le nom.
+const HELPER: &str = r#"!f() { test "$1" = get && printf 'username=x-access-token\npassword=%s\n' "$UEHUB_TOKEN"; }; f"#;
+
+fn command(dir: &Path, access: Access, args: &[&str], protocols: &str, token: Option<&(String, String)>) -> Result<Command, Failure> {
+    let git = if access == Access::Outside { Git::outside(dir)? } else { Git::new(dir)? };
+    refuse_programs(&git, access, token.is_some())?;
+    let origin = token.map_or("", |(origin, _)| origin);
+    let (empty, helper) = (format!("credential.{origin}.helper="), format!("credential.{origin}.helper={HELPER}"));
     // Placés après les réglages communs, ils l'emportent sur eux.
     let mut all = vec![
         // Les crochets sont des programmes. Celui de LFS à l'envoi est remplacé par un appel explicite.
         "-c",
         "core.hooksPath=/dev/null",
+        // `.lfsconfig` peut écarter des dossiers : leurs assets resteraient de simples pointeurs.
+        "-c",
+        "lfs.fetchinclude=",
+        "-c",
+        "lfs.fetchexclude=",
         // Rien ne doit continuer à écrire dans le dépôt après la fin de l'opération.
         "-c",
         "maintenance.auto=false",
@@ -307,8 +476,15 @@ fn command(dir: &Path, access: Access, args: &[&str], protocols: &str) -> Result
             all.extend(["-c", value]);
         }
     }
+    if token.is_some() {
+        // Vide d'abord : les assistants de l'utilisateur donneraient, ou garderaient, un autre compte.
+        all.extend(["-c", &empty, "-c", &helper]);
+    }
     all.extend(args);
     let mut c = git.command(&all);
+    if let Some((_, token)) = token {
+        c.env("UEHUB_TOKEN", token);
+    }
     for (name, _) in std::env::vars_os() {
         // Journaux de Git, qui peuvent contenir des jetons.
         if name.to_str().is_some_and(|n| n.starts_with("GIT_TRACE") || n == "GIT_CURL_VERBOSE" || n == "GCM_TRACE") {
@@ -331,11 +507,20 @@ fn command(dir: &Path, access: Access, args: &[&str], protocols: &str) -> Result
 
 /// Des réglages écrits dans le dépôt peuvent lancer un programme : un projet reçu en archive
 /// pourrait s'en servir. Les neutraliser changerait ce qui est envoyé ; l'opération est refusée.
-fn refuse_programs(git: &Git, access: Access) -> Result<(), Failure> {
+pub(super) fn refuse_programs(git: &Git, access: Access, signed_in: bool) -> Result<(), Failure> {
     let out = git.run(&["config", "--show-scope", "--null", "--name-only", "--list"])?;
     let fields: Vec<&[u8]> = out.split(|b| *b == 0).collect();
     for [scope, key] in fields.as_chunks::<2>().0 {
         let key = String::from_utf8_lossy(key);
+        if signed_in && matches!(*scope, b"local" | b"worktree") && diverts(&key) {
+            return Err(Failure {
+                kind: Kind::Other,
+                error: Error::new(
+                    "Ce projet contient un réglage Git qui change la connexion au serveur. Par sécurité, le Hub ne lui confie pas ton compte. Retire ce réglage si tu ne le connais pas.",
+                    redact(&format!("réglage du dépôt : {key}"), &[]),
+                ),
+            });
+        }
         if matches!(*scope, b"local" | b"worktree") && runs_program(&key, access) {
             return Err(Failure {
                 kind: Kind::Other,
@@ -347,6 +532,17 @@ fn refuse_programs(git: &Git, access: Access) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+/// Mandataire, certificats, adresse forcée… : le jeton pourrait partir ailleurs que chez le serveur prévu.
+fn diverts(key: &str) -> bool {
+    let (section, rest) = key.split_once('.').unwrap_or((key, ""));
+    let name = rest.rsplit_once('.').map_or(rest, |(_, name)| name);
+    match section {
+        "http" | "https" => !matches!(name, "postbuffer" | "version"),
+        "remote" => name.starts_with("proxy"),
+        _ => false,
+    }
 }
 
 fn runs_program(key: &str, access: Access) -> bool {
@@ -497,7 +693,7 @@ fn parse(line: &str) -> Option<Progress> {
         Some((before, rate)) => (before.rsplit(", ").next().and_then(size), rate.split("/s").next().and_then(size)),
         None => (None, None),
     };
-    Some(Progress { step, percent, bytes, bytes_per_second })
+    Some(Progress { stage: 0, step, percent, bytes, bytes_per_second })
 }
 
 /// « 3.20 MiB » (Git) ou « 3.2 MB » (LFS).
@@ -563,9 +759,18 @@ fn classify(text: &str) -> Kind {
                 "dial tcp",
                 "recv failure",
                 "unexpected eof",
+                // Git LFS, coupé en pleine demande.
+                "\": eof",
                 "unexpected disconnect",
                 "early eof",
                 "hung up unexpectedly",
+                // Serveur arrêté derrière son mandataire.
+                "returned error: 502",
+                "returned error: 503",
+                "returned error: 504",
+                "http 502",
+                "http 503",
+                "http 504",
             ],
         ),
     ];
@@ -575,4 +780,4 @@ fn classify(text: &str) -> Kind {
 
 #[cfg(test)]
 #[path = "operation_tests.rs"]
-mod tests;
+pub(super) mod tests;

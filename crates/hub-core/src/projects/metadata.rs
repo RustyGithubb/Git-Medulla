@@ -16,10 +16,16 @@ pub struct Metadata {
     pub partial: bool,
 }
 
-/// Images possibles, la meilleure d'abord : celle du projet, puis la capture faite par l'éditeur.
-pub fn thumbnails(project: &Project) -> [PathBuf; 2] {
+/// Images possibles, la meilleure d'abord : l'écran de lancement du projet, son image, la capture faite
+/// par l'éditeur, puis l'écran de lancement du moteur, le même pour tous.
+pub fn thumbnails(project: &Project, engine: Option<&Path>) -> Vec<PathBuf> {
     let dir = project.file.parent().unwrap_or(Path::new(""));
-    [project.file.with_extension("png"), dir.join("Saved").join("AutoScreenshot.png")]
+    let splash = |place: PathBuf, name: &str| ["png", "jpg", "bmp"].map(|e| place.join("Content").join("Splash").join(format!("{name}.{e}")));
+    // `EdSplash` : celui de l'éditeur ; `Splash` : celui du jeu.
+    let mut all = [splash(dir.to_path_buf(), "EdSplash"), splash(dir.to_path_buf(), "Splash")].concat();
+    all.extend([project.file.with_extension("png"), dir.join("Saved").join("AutoScreenshot.png")]);
+    all.extend(engine.into_iter().flat_map(|e| splash(e.join("Engine"), "EdSplash")));
+    all
 }
 
 /// Mesure le dossier d'un projet, sans suivre les liens. `None` : arrêté par `cancelled`.
@@ -73,6 +79,18 @@ mod tests {
         let project = Project { name: "Jeu".into(), file: root.join("Jeu.uproject"), engine_association: None, problem: None };
         assert_eq!(measure(&project, || false), Some(Metadata { size: 3250, modified: Some(at(5)), partial: false }));
         assert_eq!(measure(&project, || true), None);
-        assert_eq!(thumbnails(&project), [root.join("Jeu.png"), root.join("Saved/AutoScreenshot.png")]);
+        let images = thumbnails(&project, Some(Path::new("/moteur")));
+        let place = |p: PathBuf| images.iter().position(|i| *i == p).unwrap();
+        let order = [
+            root.join("Content/Splash/EdSplash.png"),
+            root.join("Content/Splash/EdSplash.bmp"),
+            root.join("Content/Splash/Splash.png"),
+            root.join("Jeu.png"),
+            root.join("Saved/AutoScreenshot.png"),
+        ]
+        .map(place);
+        assert!(order.is_sorted() && order[0] == 0);
+        assert_eq!(*images.last().unwrap(), Path::new("/moteur/Engine/Content/Splash/EdSplash.bmp"));
+        assert!(thumbnails(&project, None).iter().all(|i| i.starts_with(&root)));
     }
 }

@@ -14,8 +14,8 @@ use crate::{icons, render, theme};
 
 /// Largeur de la colonne à 100 %.
 const COLUMN: f32 = 640.0;
-const GAP: f32 = 12.0;
-const INDENT: f32 = 24.0;
+const GAP: f32 = theme::GAP_INSET;
+const INDENT: f32 = theme::GAP_BLOCK;
 /// Images lues en même temps, et gardées en plus de celles à l'écran.
 const READING: usize = 2;
 const KEPT: usize = 8;
@@ -39,6 +39,9 @@ pub(super) struct View {
     root: PathBuf,
     /// Pas encore affiché : egui garde le défilement du document précédent.
     fresh: bool,
+    /// Part du document à montrer, demandée de l'extérieur, et hauteur défilable.
+    wanted: Option<f32>,
+    room: f32,
 }
 
 enum Slot {
@@ -59,7 +62,19 @@ struct Env<'a> {
 impl View {
     pub fn new(blocks: Vec<Block>, root: PathBuf) -> View {
         let linked = blocks.iter().map(has_link).collect();
-        View { blocks, heights: Vec::new(), laid_out: (0.0, 0.0), top: (0, 0.0), images: HashMap::new(), sizes: HashMap::new(), linked, root, fresh: true }
+        View { blocks, heights: Vec::new(), laid_out: (0.0, 0.0), top: (0, 0.0), images: HashMap::new(), sizes: HashMap::new(), linked, root, fresh: true, wanted: None, room: 0.0 }
+    }
+
+    /// Nouveau contenu du même document : les images et le défilement restent.
+    pub fn replace(&mut self, blocks: Vec<Block>) {
+        self.linked = blocks.iter().map(has_link).collect();
+        self.blocks = blocks;
+        self.heights.clear();
+    }
+
+    /// Montre le passage à la part `at` du document, de 0 à 1.
+    pub fn follow(&mut self, at: f32) {
+        self.wanted = Some(at);
     }
 
     pub fn is_empty(&self) -> bool {
@@ -82,8 +97,10 @@ impl View {
             let mut scroll = egui::ScrollArea::vertical().id_salt("texte").auto_shrink(false);
             if std::mem::take(&mut self.fresh) {
                 scroll = scroll.vertical_scroll_offset(0.0);
+            } else if let Some(at) = self.wanted.take() {
+                scroll = scroll.vertical_scroll_offset(at * self.room);
             }
-            scroll.show(ui, |ui| {
+            let out = scroll.show(ui, |ui| {
                 scroll_keys(ui, area.height());
                 let start = ui.cursor().min + vec2(((area.width() - width) / 2.0).floor(), 8.0);
                 let clip = ui.clip_rect();
@@ -117,9 +134,10 @@ impl View {
                     if let Some(first) = first.filter(|_| !relaid) {
                         *top = first;
                     }
-                    ui.add_space(24.0);
+                    ui.add_space(theme::GAP_BLOCK);
                 });
             });
+            self.room = (out.content_size.y - out.inner_rect.height()).max(0.0);
         });
         let Env { seen, clicked, .. } = env;
         if relaid {
@@ -191,11 +209,11 @@ fn draw(ui: &mut egui::Ui, block: &Block, env: &mut Env, color: Color32) {
         }
         Block::Paragraph(text) => rich(ui, text, theme::BODY, false, color, env),
         Block::Code(code) => {
-            let frame = egui::Frame::new().fill(theme::SURFACE()).stroke(Stroke::new(1.0, theme::BORDER())).corner_radius(8).inner_margin(12.0 * zoom);
+            let frame = egui::Frame::new().fill(theme::SURFACE()).stroke(Stroke::new(1.0, theme::BORDER())).corner_radius(theme::RADIUS).inner_margin(theme::GAP_INSET * zoom);
             frame.show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 egui::ScrollArea::horizontal().id_salt("code").show(ui, |ui| {
-                    let format = TextFormat { line_height: Some(13.0 * zoom * 1.5), ..TextFormat::simple(FontId::monospace(13.0 * zoom), color) };
+                    let format = TextFormat { line_height: Some(13.0 * zoom * 1.5), ..TextFormat::simple(FontId::monospace(13.0 * zoom), color) }; // hors échelle : aperçu
                     ui.add(Label::new(LayoutJob::single_section(code.clone(), format)).extend());
                 });
             });
@@ -207,7 +225,7 @@ fn draw(ui: &mut egui::Ui, block: &Block, env: &mut Env, color: Color32) {
         }
         Block::List { start, items } => {
             ui.scope(|ui| {
-                ui.spacing_mut().item_spacing.y = 6.0 * zoom;
+                ui.spacing_mut().item_spacing.y = theme::GAP_ICON * zoom;
                 for (i, item) in items.iter().enumerate() {
                     let line = Rect::from_min_size(ui.cursor().min, vec2((INDENT - 8.0) * zoom, theme::BODY * LINE * zoom));
                     match (item.checked, start) {
@@ -254,7 +272,7 @@ fn indented(ui: &mut egui::Ui, by: f32, salt: usize, body: impl FnOnce(&mut egui
 }
 
 fn checkbox(ui: &egui::Ui, line: Rect, checked: bool, zoom: f32) {
-    let square = Rect::from_center_size(line.center(), Vec2::splat(13.0 * zoom));
+    let square = Rect::from_center_size(line.center(), Vec2::splat(13.0 * zoom)); // hors échelle : aperçu
     ui.painter().rect_stroke(square, CornerRadius::same(3), Stroke::new(1.0, theme::CONTROL_BORDER()), StrokeKind::Inside);
     if checked {
         icons::paint(ui.painter(), square.shrink(1.0), &icons::CHECK, theme::TEXT());
@@ -370,7 +388,7 @@ fn line_rects(galley: &Galley, chars: std::ops::Range<usize>) -> Vec<Rect> {
 /// Colonnes ajustées au contenu ; les plus larges cèdent la place qui manque.
 fn table(ui: &mut egui::Ui, align: &[Alignment], rows: &[Row], env: &mut Env, color: Color32) {
     let zoom = env.zoom;
-    let pad = vec2(10.0, 6.0) * zoom;
+    let pad = vec2(theme::GAP_INSET, theme::GAP) * zoom;
     let size = theme::BODY * zoom;
     let mut widths = vec![0.0_f32; align.len()];
     for (r, row) in rows.iter().enumerate() {
@@ -442,7 +460,7 @@ fn image(ui: &mut egui::Ui, file: &Path, alt: &str, env: &mut Env) {
                 Some(Slot::Ready(Err(cause))) => format!("{} : {cause}", name()),
                 _ => t!("Ouverture de l'image…", "Opening the image…").to_owned(),
             };
-            let frame = egui::Frame::new().fill(theme::SURFACE()).stroke(Stroke::new(1.0, theme::BORDER())).corner_radius(8).inner_margin(12);
+            let frame = egui::Frame::new().fill(theme::SURFACE()).stroke(Stroke::new(1.0, theme::BORDER())).corner_radius(theme::RADIUS).inner_margin(theme::GAP_INSET);
             let resp = frame.show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(egui::RichText::new(message).color(theme::TEXT_MUTED()));

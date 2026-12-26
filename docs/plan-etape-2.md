@@ -34,9 +34,10 @@
 
 ### T3. Connexion GitHub
 - **Objectif :** se connecter avec un code dans le navigateur, puis se déconnecter.
+- **Écran (choix de Dorian) :** comme WorkTable. Pilule Compte ronde en haut à gauche avec l'avatar GitHub, écran de connexion centré avec « Continuer sans compte », panneau Compte. Pas de section dans les Réglages.
 - **Contenu :** jeton rangé dans le gestionnaire d'identification du système (Windows, KDE, GNOME). Git le reçoit par le Hub lui-même, et seulement pour `github.com`.
 - **Test :** faux serveur local : attente, ralentissement, refus, code expiré, renouvellement. Une recherche du jeton dans les fichiers et journaux ne trouve rien.
-- **À faire par Dorian :** créer l'OAuth App sur GitHub, y activer le « device flow » et donner son identifiant (public, pas un secret).
+- **À faire par Dorian :** fait. C'est une **OAuth App**, portées `repo` et `workflow` (envoyer un projet dont la compilation automatique a changé). Elle remplace la GitHub App « Git Medulla », qui ne voyait que les dépôts où leur propriétaire l'avait installée : un contributeur ne pouvait pas les cloner.
 - **Dépendances :** T0, T1.
 
 ### T4. Cloner
@@ -79,13 +80,17 @@
 - Cycle complet sur une copie de `test`, puis sur `test`, sous Rocky, Unreal ouvert puis fermé.
 - Relecture, contrôle visuel et revue de sécurité (jeton, adresses, crochets).
 
+État au 25 décembre 2026 : T0 à T9 codées. Cycle complet réussi sur une copie de `test` avec un dossier comme serveur : mise sous Git, envoi, copie ailleurs, échanges dans les deux sens, choix entre deux versions, fichiers identiques à l'octet.
+Connexion au vrai GitHub réussie par Dorian. Revue de sécurité : le jeton n'est donné qu'à `github.com`, et aucun jeton trouvé dans les réglages du Hub ni dans la configuration et les journaux Git de `test`.
+Reste, avec Dorian : le cycle complet avec le vrai GitHub, sur une copie de `test` puis sur `test`, Unreal ouvert puis fermé.
+
 ## Hors de l'étape
 
-Réservations et plugin (étape 3), éditeur de documents et tâches (étape 4), Forgejo sur le NAS (étape 5). GitLab et les autres hébergeurs : clonage par adresse seulement.
+Réservations et plugin (étape 3 : d'ici là, le mode équipe marque les assets réservables, mais le Hub ne sait pas encore réserver), éditeur de documents et tâches (étape 4), Forgejo sur le NAS (étape 5). GitLab et les autres hébergeurs : clonage par adresse seulement.
 
 ## À vérifier en route
 
-- Jetons expirants avec une OAuth App : lu dans la documentation, pas essayé.
-- Gestionnaire d'identification sous Rocky (KDE ou GNOME) et bibliothèque Rust à retenir.
-- `git-lfs` semble absent du système Rocky de Dorian : nécessaire dès T4.
+- Renouvellement du jeton après 8 heures : testé sur un faux serveur, pas encore avec le vrai GitHub.
+- Coffre du système : essayé sous Rocky (KDE), pas sous Windows.
+- Licences des bibliothèques : dans `docs/licences/bibliotheques.txt`, jointes à l'app par la compilation GitHub. À régénérer avec `python3 outils/licences.py` quand `Cargo.lock` change.
 - Windows : Dorian n'a pas de machine. Seuls les tests automatiques de GitHub le couvrent. Restent à essayer par quelqu'un d'autre avant la publication : affichage, détection des moteurs, ouverture d'un projet, écran à 150 %.

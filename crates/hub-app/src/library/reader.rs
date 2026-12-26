@@ -1,7 +1,11 @@
 //! Lecteur d'images, de Markdown et de PDF : le document, une ligne d'outils, rien d'autre.
 
+mod editing;
+mod format;
 mod markdown;
 mod pdf;
+
+pub(super) use editing::Editing;
 
 use std::path::{Path, PathBuf};
 
@@ -49,7 +53,7 @@ enum Loading {
 
 enum Content {
     Image(Picture),
-    Text(markdown::View),
+    Text(Box<markdown::View>),
     Pdf(Box<pdf::View>),
 }
 
@@ -63,6 +67,8 @@ pub(super) struct Reader {
     query: String,
     /// Champ de recherche déplié, en fenêtre étroite.
     searching: bool,
+    /// Le Hub sait modifier ce document.
+    editable: bool,
 }
 
 impl Reader {
@@ -79,7 +85,16 @@ impl Reader {
             let max = ctx.input(|i| i.max_texture_side) as u32;
             Loading::Image(Job::start(ctx, move || render::picture(&path, max)))
         };
-        Reader { file: file.to_path_buf(), job: Some(job), content: None, zoom: None, pan: Vec2::ZERO, query: String::new(), searching: false }
+        Reader {
+            file: file.to_path_buf(),
+            job: Some(job),
+            content: None,
+            zoom: None,
+            pan: Vec2::ZERO,
+            query: String::new(),
+            searching: false,
+            editable: documents::is_editable(project, file),
+        }
     }
 
     fn update(&mut self, ctx: &egui::Context) {
@@ -92,7 +107,7 @@ impl Reader {
             },
             Some(Loading::Text(job, root)) => match job.poll() {
                 Poll::Waiting => return,
-                Poll::Done(r) => r.map(|b| Content::Text(markdown::View::new(b, root.clone()))),
+                Poll::Done(r) => r.map(|b| Content::Text(Box::new(markdown::View::new(b, root.clone())))),
                 Poll::Lost => Err(t!("Lecture interrompue", "Reading interrupted").to_owned()),
             },
             Some(Loading::Pdf(book)) => match book.as_ref().map_or(Err(()), Book::event) {
@@ -113,12 +128,16 @@ impl Reader {
 enum Action {
     Back { keyboard: bool },
     OpenElsewhere,
+    Edit,
     Go(PathBuf),
 }
 
 impl Library {
     /// Renvoie la page suivante si l'utilisateur quitte le document.
     pub fn document_page(&mut self, ui: &mut egui::Ui, project: &Path, file: &Path) -> Option<Page> {
+        if let Ok(page) = self.editing_page(ui, project, file) {
+            return page;
+        }
         if self.reader.as_ref().is_none_or(|r| r.file != file) {
             self.reader = Some(Reader::new(ui.ctx(), project, file));
         }
@@ -138,12 +157,17 @@ impl Library {
                 self.launched(project, launch::open_document(file));
                 None
             }
+            Action::Edit => {
+                self.edit(&ui.ctx().clone(), project, file);
+                None
+            }
             Action::Go(d) => self.open_document(project, &d),
         }
     }
 
     /// Retour au projet ; au clavier, le focus revient sur le document quitté.
     pub fn leave_document(&mut self, project: &Path, file: &Path, keyboard: bool) -> Page {
+        self.close_editing();
         if let Some(docs) = &mut self.docs {
             docs.returning = keyboard.then(|| file.to_path_buf());
         }
@@ -151,7 +175,7 @@ impl Library {
     }
 
     /// Image, Markdown et PDF : dans le Hub. Autres formats : avec l'application du système.
-    pub(super) fn open_document(&mut self, project: &Path, file: &Path) -> Option<Page> {
+    pub fn open_document(&mut self, project: &Path, file: &Path) -> Option<Page> {
         if matches!(documents::kind(file), Some(Kind::Image | Kind::Markdown | Kind::Pdf)) {
             self.open_error = None;
             return Some(Page::Document { project: project.to_path_buf(), file: file.to_path_buf() });
@@ -172,7 +196,7 @@ fn toolbar(ui: &mut egui::Ui, reader: &mut Reader, docs: Option<&super::document
     // Le nom prend la place que les outils laissent (mesurée à l'image précédente).
     let tools: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(ui.available_width());
     let row = ui.horizontal(|ui| {
-        ui.set_min_height(34.0);
+        ui.set_min_height(theme::ROW);
         let tip = t!("Retour (Échap)", "Back (Esc)");
         let back = if narrow { icons::small_button(ui, &icons::BACK, tip, true) } else { ui.button(t!("‹  Retour", "‹  Back")).on_hover_text(tip) };
         if back.clicked() {
@@ -182,7 +206,7 @@ fn toolbar(ui: &mut egui::Ui, reader: &mut Reader, docs: Option<&super::document
         let width = (ui.available_width() - tools - ui.spacing().item_spacing.x).max(40.0);
         ui.allocate_ui_with_layout(vec2(width, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.set_min_width(width);
-            ui.add(egui::Label::new(RichText::new(&name).font(theme::title_font(14.0))).truncate()).on_hover_text(reader.file.display().to_string());
+            ui.add(egui::Label::new(RichText::new(&name).font(theme::title_font(theme::BODY))).truncate()).on_hover_text(reader.file.display().to_string());
         });
         let start = ui.cursor().left();
         if let Some(Ok(Content::Pdf(view))) = &mut reader.content {
@@ -209,6 +233,13 @@ fn toolbar(ui: &mut egui::Ui, reader: &mut Reader, docs: Option<&super::document
                 field.request_focus();
             }
             results(ui, reader, docs, &field, action);
+        }
+        if reader.editable && matches!(reader.content, Some(Ok(Content::Text(_)))) {
+            let label = t!("Modifier", "Edit");
+            let edit = if narrow { icons::small_button(ui, &icons::PENCIL, label, true) } else { ui.button(label) };
+            if edit.clicked() {
+                *action = Some(Action::Edit);
+            }
         }
         let tip = t!("Ouvrir avec l'application par défaut", "Open with the default app");
         let open = if narrow { icons::small_button(ui, &icons::ELSEWHERE, tip, true) } else { ui.button(t!("Ouvrir ailleurs", "Open elsewhere")).on_hover_text(tip) };
@@ -251,7 +282,9 @@ fn zoom_buttons(ui: &mut egui::Ui, narrow: bool) -> (i32, bool) {
         steps -= 1;
     }
     let shown = shown_zoom(ui);
-    ui.allocate_ui_with_layout(vec2(48.0, 28.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| ui.label(format!("{:.0} %", shown * 100.0)));
+    ui.allocate_ui_with_layout(vec2(theme::GAP_VOID, theme::ROW), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
+        ui.label(format!("{:.0} %", shown * 100.0))
+    });
     if icons::small_button(ui, &icons::PLUS, t!("Zoom avant (Ctrl++)", "Zoom in (Ctrl++)"), true).clicked() {
         steps += 1;
     }
@@ -313,10 +346,12 @@ fn results(ui: &egui::Ui, reader: &mut Reader, docs: Option<&super::documents::D
     let list: Vec<&Document> = docs.found(&reader.query).take(8).collect();
     let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     let mut go = list.first().copied().filter(|_| enter);
-    egui::Area::new(egui::Id::unique("fichiers_trouves")).order(egui::Order::Foreground).pivot(egui::Align2::RIGHT_TOP).fixed_pos(field.rect.right_bottom() + vec2(0.0, 6.0)).show(
-        ui.ctx(),
-        |ui| {
-            crate::overlay::overlay_frame().inner_margin(8).corner_radius(10).show(ui, |ui| {
+    egui::Area::new(egui::Id::unique("fichiers_trouves"))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::RIGHT_TOP)
+        .fixed_pos(field.rect.right_bottom() + vec2(0.0, theme::GAP_ICON))
+        .show(ui.ctx(), |ui| {
+            crate::overlay::overlay_frame().inner_margin(theme::GAP).corner_radius(theme::RADIUS_BLOCK).show(ui, |ui| {
                 ui.set_width(320.0_f32.min(ui.ctx().content_rect().width() - 48.0));
                 if list.is_empty() {
                     ui.label(RichText::new(t!("Aucun document ne porte ce nom.", "No document has this name.")).color(theme::TEXT_MUTED()));
@@ -332,8 +367,7 @@ fn results(ui: &egui::Ui, reader: &mut Reader, docs: Option<&super::documents::D
                     }
                 }
             });
-        },
-    );
+        });
     if let Some(d) = go {
         *action = Some(Action::Go(d.path.clone()));
         reader.query.clear();
@@ -359,7 +393,7 @@ fn stage(ui: &mut egui::Ui, reader: &mut Reader, area: Rect, action: &mut Option
             } else {
                 t!("Impossible d'ouvrir ce document", "This document cannot be opened")
             };
-            ui.label(RichText::new(title).font(theme::title_font(16.0)).color(theme::DANGER()));
+            ui.label(RichText::new(title).font(theme::title_font(theme::SECTION)).color(theme::DANGER()));
             ui.label(RichText::new(&*cause).color(theme::TEXT_MUTED()));
             if widgets::primary(ui, t!("Ouvrir ailleurs", "Open elsewhere"), true).clicked() {
                 *action = Some(Action::OpenElsewhere);
@@ -369,7 +403,7 @@ fn stage(ui: &mut egui::Ui, reader: &mut Reader, area: Rect, action: &mut Option
             }
         }),
         Some(Ok(Content::Text(view))) if view.is_empty() => message(ui, area, |ui| {
-            ui.label(RichText::new(t!("Ce document est vide", "This document is empty")).font(theme::title_font(16.0)));
+            ui.label(RichText::new(t!("Ce document est vide", "This document is empty")).font(theme::title_font(theme::SECTION)));
             ui.label(RichText::new(t!("Le fichier ne contient rien à afficher.", "The file has nothing to show.")).color(theme::TEXT_MUTED()));
         }),
         Some(Ok(Content::Text(view))) => {

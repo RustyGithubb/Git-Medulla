@@ -1,24 +1,29 @@
 //! Navigation : pilules flottantes à gauche (pages au centre, réglages en bas).
 
-use eframe::egui::{self, Color32, CornerRadius, Margin, Order, Painter, Pos2, Rect, Sense, Shadow, Stroke, StrokeKind, vec2};
+use eframe::egui::{self, Color32, CornerRadius, Margin, Order, Painter, Pos2, Rect, Sense, Shadow, Stroke, vec2};
 
 use crate::app::Page;
 use crate::theme;
 
-const PILL_W: f32 = 56.0;
-const BUTTON: f32 = 40.0;
-const PADDING: f32 = 8.0;
-const SCREEN_MARGIN: f32 = 16.0;
+const PILL_W: f32 = theme::ROW_TALL;
+const BUTTON: f32 = theme::ROW_TALL - 2.0 * theme::GAP;
+const PADDING: f32 = theme::GAP;
+const SCREEN_MARGIN: f32 = theme::EDGE;
+/// Pilule Compte, sous la barre de titre.
+const ACCOUNT_TOP: f32 = theme::CONTENT_TOP;
 
 /// Pilule des pages ; renvoie la page cliquée.
 pub fn pages(ctx: &egui::Context, window: Rect, current: &Page) -> Option<Page> {
     let n = Page::ALL.len() as f32;
     let height = n * BUTTON + (n - 1.0) * PADDING + 2.0 * PADDING;
     let mut clicked = None;
-    pill(ctx, "nav_pages", Pos2::new(window.left() + SCREEN_MARGIN, window.center().y - height / 2.0), |ui| {
+    // Centrée, mais jamais sous la pilule ⚙️ ni sur la pilule Compte.
+    let lowest = window.bottom() - 2.0 * SCREEN_MARGIN - PILL_W - height;
+    let top = (window.center().y - height / 2.0).min(lowest).max(window.top() + ACCOUNT_TOP + PILL_W + SCREEN_MARGIN);
+    pill(ctx, "nav_pages", Pos2::new(window.left() + SCREEN_MARGIN, top), |ui| {
         for page in Page::ALL {
             let icon = match page {
-                Page::Library | Page::Project(_) | Page::Document { .. } => library_icon,
+                Page::Login | Page::Library | Page::Project(_) | Page::Document { .. } => library_icon,
             };
             // La page d'un projet fait partie de la bibliothèque.
             let on = page == *current || matches!((&page, current), (Page::Library, Page::Project(_)));
@@ -36,6 +41,37 @@ pub fn gear(ctx: &egui::Context, window: Rect, open: bool) -> bool {
     let mut clicked = false;
     pill(ctx, "nav_reglages", pos, |ui| clicked = button(ui, t!("Réglages", "Settings"), open, gear_icon));
     clicked
+}
+
+/// Pilule Compte, en haut ; vrai au clic. `paint` dessine l'image dans un rond de centre et rayon donnés.
+pub fn account(ctx: &egui::Context, window: Rect, open: bool, name: Option<&str>, paint: impl FnOnce(&Painter, Pos2, f32)) -> bool {
+    let pos = window.min + vec2(SCREEN_MARGIN, ACCOUNT_TOP);
+    egui::Area::new(egui::Id::unique("nav_compte"))
+        .order(Order::Foreground)
+        .fixed_pos(pos)
+        .show(ctx, |ui| {
+            let (rect, resp) = ui.allocate_exact_size(vec2(PILL_W, PILL_W), Sense::click());
+            resp.widget_info(|| {
+                let who = name.unwrap_or(t!("non connecté", "not signed in"));
+                egui::WidgetInfo::selected(egui::Role::Button, true, open, t!(format!("Compte : {who}"), format!("Account: {who}")))
+            });
+            let radius = PILL_W / 2.0;
+            let p = ui.painter();
+            p.add(Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(140) }.as_shape(rect, radius));
+            p.circle_filled(rect.center(), radius, theme::blend(theme::BG(), theme::TEXT(), 0.04));
+            let (width, color) = if open {
+                (2.0, theme::TEXT())
+            } else if resp.hovered() {
+                (1.0, theme::TEXT_MUTED())
+            } else {
+                (1.0, theme::BORDER())
+            };
+            paint(p, rect.center(), radius - width);
+            p.circle_stroke(rect.center(), radius - width / 2.0, Stroke::new(width, color));
+            theme::focus_ring(p, &resp, rect, radius as u8);
+            resp.on_hover_text(t!("Compte", "Account")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+        })
+        .inner
 }
 
 fn pill(ctx: &egui::Context, id: &str, pos: Pos2, body: impl FnOnce(&mut egui::Ui)) {
@@ -68,17 +104,13 @@ fn button(ui: &mut egui::Ui, label: &str, on: bool, icon: fn(&Painter, Rect, Col
     };
     let radius = (BUTTON / 2.0) as u8;
     ui.painter().rect_filled(rect, CornerRadius::same(radius), fill);
-    icon(ui.painter(), Rect::from_center_size(rect.center(), vec2(18.0, 18.0)), ink);
+    icon(ui.painter(), Rect::from_center_size(rect.center(), egui::Vec2::splat(theme::ICON_BIG)), ink);
     theme::focus_ring(ui.painter(), &resp, rect, radius);
     resp.on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
-/// Étagères : deux jaquettes en haut, deux plus basses dessous.
 fn library_icon(p: &Painter, r: Rect, c: Color32) {
-    let s = Stroke::new(1.5, c);
-    for (x, y, h) in [(0.0, 0.0, 9.0), (10.0, 0.0, 9.0), (0.0, 12.0, 6.0), (10.0, 12.0, 6.0)] {
-        p.rect_stroke(Rect::from_min_size(r.min + vec2(x, y), vec2(8.0, h)), CornerRadius::same(1), s, StrokeKind::Inside);
-    }
+    crate::icons::paint(p, r, &crate::icons::HOME, c);
 }
 
 fn gear_icon(p: &Painter, r: Rect, c: Color32) {

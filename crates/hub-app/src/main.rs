@@ -4,6 +4,8 @@
 
 #[macro_use]
 mod i18n;
+
+mod account;
 mod app;
 mod icons;
 mod jobs;
@@ -16,9 +18,11 @@ mod prefs;
 mod render;
 mod settings;
 mod sidebar;
+mod templates;
 mod theme;
 mod titlebar;
 mod transition;
+mod verre;
 mod widgets;
 
 /// Nom provisoire.

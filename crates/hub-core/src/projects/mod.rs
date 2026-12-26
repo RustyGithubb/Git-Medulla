@@ -3,6 +3,7 @@
 pub mod engines;
 pub mod launch;
 pub mod metadata;
+pub mod running;
 pub(crate) mod scan;
 mod uproject;
 
@@ -11,6 +12,7 @@ use std::path::PathBuf;
 use crate::Error;
 
 pub use scan::{Scan, scan};
+pub use uproject::read;
 
 /// Un projet trouvé sur la machine.
 #[derive(Clone, Debug, PartialEq, Eq)]

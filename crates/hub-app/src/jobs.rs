@@ -101,10 +101,29 @@ impl Drop for Scanning {
     }
 }
 
-/// Taille des images gardées en mémoire (deux fois leur taille à l'écran, pour les écrans denses).
-const THUMB: (u32, u32) = (320, 180);
+/// Taille des images gardées en mémoire : celle du grand format de l'accueil, sur un écran dense.
+const THUMB: (u32, u32) = (640, 360);
 /// Image de la page d'un projet, lue à son ouverture.
 const COVER: (u32, u32) = (960, 540);
+
+/// Fond de l'accueil : assez fin pour un grand écran, le grain du verre cache le reste.
+const BACKDROP: (u32, u32) = (1600, 900);
+
+/// Versions de chaque projet lues pour l'accueil.
+const VERSIONS: usize = 4;
+
+/// Projet, et dossier de son moteur pour y prendre l'écran de lancement.
+#[derive(Clone)]
+pub struct Pictured {
+    pub project: Project,
+    pub engine: Option<PathBuf>,
+}
+
+impl Pictured {
+    fn image(&self, size: (u32, u32)) -> Option<egui::ColorImage> {
+        metadata::thumbnails(&self.project, self.engine.as_deref()).iter().find_map(|f| thumbnail(f, size))
+    }
+}
 
 /// Informations lues projet par projet, au fil de l'eau.
 pub enum Detail {
@@ -113,6 +132,7 @@ pub enum Detail {
     /// `Ok(None)` : pas de dépôt Git.
     Git(PathBuf, Result<Option<vcs::Status>>),
     Metadata(PathBuf, Metadata),
+    Versions(PathBuf, Vec<vcs::Version>),
 }
 
 /// Lecture des images, tailles et dates ; l'abandonner l'arrête.
@@ -122,7 +142,7 @@ pub struct Details {
 }
 
 impl Details {
-    pub fn start(ctx: &egui::Context, projects: Vec<Project>) -> Self {
+    pub fn start(ctx: &egui::Context, projects: Vec<Pictured>) -> Self {
         let (tx, rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let (ctx, s) = (ctx.clone(), stop.clone());
@@ -137,17 +157,23 @@ impl Details {
                 if stopped() {
                     return;
                 }
-                send(Detail::Thumbnail(p.file.clone(), metadata::thumbnails(p).iter().find_map(|f| thumbnail(f, THUMB))));
+                send(Detail::Thumbnail(p.project.file.clone(), p.image(THUMB)));
             }
-            for p in &projects {
+            for Pictured { project: p, .. } in &projects {
                 if stopped() {
                     return;
                 }
                 if let Some(dir) = p.file.parent() {
-                    send(Detail::Git(p.file.clone(), vcs::status(dir)));
+                    let status = vcs::status(dir);
+                    let versions = matches!(status, Ok(Some(_))).then(|| vcs::history(dir, VERSIONS));
+                    send(Detail::Git(p.file.clone(), status));
+                    // Une lecture ratée se voit sur la page du projet.
+                    if let Some(Ok(h)) = versions {
+                        send(Detail::Versions(p.file.clone(), h.entries.into_iter().map(|e| e.version).collect()));
+                    }
                 }
             }
-            for p in &projects {
+            for Pictured { project: p, .. } in &projects {
                 let Some(m) = metadata::measure(p, stopped) else { return };
                 send(Detail::Metadata(p.file.clone(), m));
             }
@@ -167,12 +193,17 @@ impl Drop for Details {
 }
 
 /// Image du projet en grand. `None` : aucune image lisible.
-pub fn cover(ctx: &egui::Context, project: Project) -> Job<Option<egui::ColorImage>> {
-    Job::start(ctx, move || metadata::thumbnails(&project).iter().find_map(|f| thumbnail(f, COVER)))
+pub fn cover(ctx: &egui::Context, project: Pictured) -> Job<Option<egui::ColorImage>> {
+    Job::start(ctx, move || project.image(COVER))
+}
+
+/// Image du projet sous un verre dépoli, pour le fond de l'accueil.
+pub fn backdrop(ctx: &egui::Context, project: Pictured) -> Job<Option<egui::ColorImage>> {
+    Job::start(ctx, move || project.image(BACKDROP).map(|i| crate::verre::glass(&i)))
 }
 
 /// Image recadrée et redimensionnée. `None` : absente ou illisible.
-fn thumbnail(file: &Path, size: (u32, u32)) -> Option<egui::ColorImage> {
+pub fn thumbnail(file: &Path, size: (u32, u32)) -> Option<egui::ColorImage> {
     // Le contenu fait foi, pas l'extension.
     let image = image::ImageReader::open(file).ok()?.with_guessed_format().ok()?.decode().ok()?;
     // Recadrée avant d'être redimensionnée : une image très allongée remplirait la mémoire.
@@ -187,6 +218,12 @@ fn thumbnail(file: &Path, size: (u32, u32)) -> Option<egui::ColorImage> {
 pub fn pick_folder(ctx: &egui::Context, frame: &eframe::Frame, title: &str) -> Job<Option<PathBuf>> {
     let dialog = rfd::FileDialog::new().set_title(title).set_parent(frame);
     Job::start(ctx, move || dialog.pick_folder())
+}
+
+/// La même pour un fichier, ouverte dans `dir`.
+pub fn pick_file(ctx: &egui::Context, frame: &eframe::Frame, title: &str, dir: &Path) -> Job<Option<PathBuf>> {
+    let dialog = rfd::FileDialog::new().set_title(title).set_directory(dir).set_parent(frame);
+    Job::start(ctx, move || dialog.pick_file())
 }
 
 /// Durée pendant laquelle un arrêt en erreur de l'éditeur est vu comme un échec du démarrage.
@@ -216,11 +253,24 @@ mod tests {
         image::RgbImage::from_pixel(50, 200, image::Rgb([10, 20, 30])).save(&good).unwrap();
         std::fs::write(&bad, b"\x89PNG\r\n\x1a\nabime").unwrap();
         let t = thumbnail(&good, THUMB).unwrap();
-        assert_eq!(t.size, [320, 180]);
+        assert_eq!(t.size, [640, 360]);
         assert_eq!(t.pixels[0], egui::Color32::from_rgb(10, 20, 30));
         image::RgbImage::new(1, 20_000).save(&good).unwrap();
-        assert_eq!(thumbnail(&good, THUMB).unwrap().size, [320, 180], "image très allongée");
+        assert_eq!(thumbnail(&good, THUMB).unwrap().size, [640, 360], "image très allongée");
         assert!(thumbnail(&bad, THUMB).is_none());
         assert!(thumbnail(&dir.path().join("absente.png"), THUMB).is_none());
+    }
+
+    #[test]
+    fn ecran_de_lancement_du_moteur_sans_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let splash = dir.path().join("moteur/Engine/Content/Splash");
+        std::fs::create_dir_all(&splash).unwrap();
+        image::RgbImage::from_pixel(72, 37, image::Rgb([10, 20, 30])).save(splash.join("EdSplash.bmp")).unwrap();
+        let project = Project { name: "Jeu".into(), file: dir.path().join("Jeu/Jeu.uproject"), engine_association: None, problem: None };
+        let mut p = Pictured { project, engine: None };
+        assert!(p.image(THUMB).is_none());
+        p.engine = Some(dir.path().join("moteur"));
+        assert_eq!(p.image(THUMB).unwrap().pixels[0], egui::Color32::from_rgb(10, 20, 30));
     }
 }

@@ -15,7 +15,7 @@ use eframe::egui::{
 use crate::pdf::{Book, Event};
 use crate::{icons, theme};
 
-const MARGIN: f32 = 16.0;
+const MARGIN: f32 = theme::GAP_INSET;
 /// En dessous, deux pages seraient illisibles.
 const MIN_PAGE: f32 = 300.0;
 const SINGLE_MAX: f32 = 560.0;
@@ -410,10 +410,10 @@ impl View {
         let at = |dy: f32| rect.center() + vec2(0.0, dy);
         if let Some(cause) = self.failed.get(&page) {
             p.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, theme::DANGER()), StrokeKind::Inside);
-            icons::paint(p, Rect::from_center_size(at(-28.0), Vec2::splat(32.0)), &icons::WARNING, theme::DANGER());
+            icons::paint(p, Rect::from_center_size(at(-theme::GAP_PART), Vec2::splat(theme::GAP_PART)), &icons::WARNING, theme::DANGER());
             let title = t!(format!("Page {} illisible", page + 1), format!("Page {} cannot be read", page + 1));
-            p.text(at(8.0), Align2::CENTER_CENTER, title, theme::title_font(15.0), theme::TEXT());
-            p.text(at(30.0), Align2::CENTER_CENTER, cause, FontId::proportional(12.0), theme::TEXT_MUTED());
+            p.text(at(theme::GAP), Align2::CENTER_CENTER, title, theme::title_font(theme::SECTION), theme::TEXT());
+            p.text(at(theme::GAP_PART), Align2::CENTER_CENTER, cause, FontId::proportional(theme::DETAIL), theme::TEXT_MUTED());
             return;
         }
         // Une page rapide à dessiner n'affiche jamais l'attente.
@@ -422,9 +422,9 @@ impl View {
             ui.ctx().request_repaint_after(Duration::from_secs_f64(left));
         } else {
             if !self.still {
-                egui::Spinner::new().color(theme::PAPER_META()).paint_at(ui, Rect::from_center_size(at(-14.0), Vec2::splat(20.0)));
+                egui::Spinner::new().color(theme::PAPER_META()).paint_at(ui, Rect::from_center_size(at(-theme::GAP_INSET), Vec2::splat(theme::ICON_BIG)));
             }
-            p.text(at(14.0), Align2::CENTER_CENTER, format!("Page {}…", page + 1), FontId::proportional(14.0), theme::PAPER_META());
+            p.text(at(theme::GAP_INSET), Align2::CENTER_CENTER, format!("Page {}…", page + 1), FontId::proportional(theme::BODY), theme::PAPER_META());
         }
     }
 
@@ -573,12 +573,12 @@ mod tests {
     #[test]
     fn mise_en_page_de_la_maquette() {
         let (two, page) = layout(vec2(992.0, 564.0), false, 1.0);
-        assert!(two && (370.0..380.0).contains(&page.x), "{page}");
+        assert!(two && (370.0..390.0).contains(&page.x), "{page}");
         assert!(!layout(vec2(651.0, 340.0), false, 1.0).0);
         assert_eq!(layout(vec2(651.0, 340.0), false, 1.0).1.x, SINGLE_MAX);
         assert!(layout(vec2(992.0, 564.0), false, 4.0).0, "le zoom ne change pas la mise en page");
         let (two, page) = layout(vec2(992.0, 564.0), true, 1.0);
-        assert!(!two && page.y <= 532.0 && page.x <= 960.0);
+        assert!(!two && page.y <= 564.0 - 2.0 * MARGIN && page.x <= 992.0 - 2.0 * MARGIN);
     }
 
     #[test]

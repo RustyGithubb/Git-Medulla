@@ -5,7 +5,7 @@ use std::net::TcpListener;
 
 use super::*;
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(in crate::vcs) fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false"])
         .args(args)
@@ -29,7 +29,7 @@ fn repo() -> (tempfile::TempDir, PathBuf) {
     (tmp, dir)
 }
 
-fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+pub(in crate::vcs) fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     let mut out = BTreeMap::new();
     let mut todo = vec![dir.to_path_buf()];
     while let Some(p) = todo.pop() {
@@ -42,7 +42,7 @@ fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     out
 }
 
-fn wait<T>(op: &mut Operation<T>) -> Result<T, Failure> {
+pub(in crate::vcs) fn wait<T>(op: &mut Operation<T>) -> Result<T, Failure> {
     let end = Instant::now() + Duration::from_secs(20);
     loop {
         if let Some(result) = op.poll() {
@@ -64,13 +64,14 @@ fn run(dir: &Path, access: Access, protocols: &'static str, args: &[&str]) -> Re
 
 /// Contacte un serveur qui accepte la connexion mais ne répond jamais.
 /// Sans `--no-write-fetch-head`, Git viderait `FETCH_HEAD`, date du dernier échange, avant même de le joindre.
-fn stuck(dir: &Path) -> (Operation<Vec<u8>>, TcpListener) {
+fn stuck(dir: &Path) -> (Operation<Vec<u8>>, std::net::TcpStream) {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("https://{}/a.git", server.local_addr().unwrap());
     let path = dir.to_owned();
     let op = Operation::start(dir, || {}, move |c| c.git(&path, Access::Server, &["-c", "http.proxy=", "fetch", "--progress", "--no-write-fetch-head", &url])).unwrap();
-    server.accept().unwrap();
-    (op, server)
+    // La connexion reste ouverte tant que le test la garde : fermée, Git échouerait avant l'annulation.
+    let (connection, _) = server.accept().unwrap();
+    (op, connection)
 }
 
 #[test]
@@ -253,7 +254,7 @@ fn reglages_du_depot_refuses() {
 
 #[test]
 fn progression_de_git_et_de_lfs() {
-    let p = |step, percent, bytes, bytes_per_second| Some(Progress { step, percent, bytes, bytes_per_second });
+    let p = |step, percent, bytes, bytes_per_second| Some(Progress { stage: 0, step, percent, bytes, bytes_per_second });
     assert_eq!(parse("Receiving objects:  45% (9/20), 2.00 MiB | 1.50 KiB/s"), p(Step::Receiving, Some(45), Some(2 << 20), Some(1536)));
     assert_eq!(parse("remote: Counting objects: 100% (5/5), done.        "), p(Step::Preparing, Some(100), None, None));
     assert_eq!(parse("Uploading LFS objects:  50% (1/2), 3 MB | 1.5 MB/s, done."), p(Step::SendingAssets, Some(50), Some(3_000_000), Some(1_500_000)));
@@ -294,9 +295,73 @@ fn causes_reconnues() {
         (Kind::Quota, "batch response: This repository exceeded its LFS budget."),
         (Kind::Quota, "batch response: This repository is over its data quota."),
         (Kind::Busy, "fatal: Unable to create '/a/.git/index.lock': File exists.\n\nAnother git process seems to be running in this repository"),
+        (Kind::Offline, "batch response: Post \"https://nas.exemple/a/b.git/info/lfs/objects/batch\": EOF"),
+        (Kind::Offline, "fatal: unable to access 'https://nas.exemple/a/b.git/': The requested URL returned error: 502"),
+        (Kind::Offline, "batch response: Fatal error: Server error https://nas.exemple/a/b.git/info/lfs/objects/batch from HTTP 503"),
         (Kind::Other, "error: unable to unlink 'a': Permission denied"),
         (Kind::Other, "fatal: refusing to merge unrelated histories"),
     ] {
         assert_eq!(classify(text), kind, "{text}");
     }
+}
+
+#[test]
+fn jeton_donne_au_serveur_du_compte_seulement() {
+    let (_tmp, dir) = repo();
+    // Un assistant de l'utilisateur, qui ne doit pas être consulté pour github.com.
+    let ask = |address: &'static str, host: &str| {
+        let (path, input) = (dir.clone(), format!("protocol=https\nhost={host}\n\n"));
+        let work = move |c: &mut Context| {
+            c.sign_in(address, Box::new(|_| Ok(Some("gho_S3CR0T".into()))))?;
+            let mut command = command(&path, Access::Server, &["credential", "fill"], c.protocols, c.token.as_ref())?;
+            assert!(!format!("{:?}", command.get_args().collect::<Vec<_>>()).contains("S3CR0T"));
+            let mut child = command.stdin(std::process::Stdio::piped()).spawn().unwrap();
+            std::io::Write::write_all(&mut child.stdin.take().unwrap(), input.as_bytes()).unwrap();
+            Ok(String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap())
+        };
+        wait(&mut Operation::start(&dir, || {}, work).unwrap()).unwrap()
+    };
+    let got = ask("https://github.com/a/b.git", "github.com");
+    assert!(got.contains("username=x-access-token\npassword=gho_S3CR0T\n"), "{got}");
+    // Un serveur personnel, port compris.
+    assert!(ask("https://nas.exemple.invalid:8443/a/b.git", "nas.exemple.invalid:8443").contains("password=gho_S3CR0T"));
+    for host in ["nas.exemple.invalid", "nas.exemple.invalid:8444", "github.com"] {
+        assert!(!ask("https://nas.exemple.invalid:8443/a/b.git", host).contains("S3CR0T"), "{host}");
+    }
+    // Redirigé vers un autre serveur, ou adresse trompeuse.
+    assert!(!ask("https://github.com/a/b.git", "exemple.invalid").contains("S3CR0T"));
+    for address in ["https://github.com.exemple.invalid/a", "http://github.com/a", "https://exemple.invalid/github.com/a", "git@github.com:a/b", "https://github.com:444/a"] {
+        assert!(!ask(address, "github.com").contains("S3CR0T"), "{address}");
+    }
+}
+
+#[test]
+fn jeton_refuse_a_un_depot_qui_detourne_la_connexion() {
+    let secret = ("https://github.com".to_owned(), "S3CR0T".to_owned());
+    for (key, value) in
+        [("http.proxy", "http://127.0.0.1:1"), ("http.sslVerify", "false"), ("http.https://github.com/.curloptResolve", "x"), ("remote.origin.proxy", "http://127.0.0.1:1")]
+    {
+        let (_tmp, dir) = repo();
+        git(&dir, &["config", key, value]);
+        assert!(command(&dir, Access::Server, &["version"], "https", None).is_ok(), "{key}");
+        assert!(command(&dir, Access::Server, &["version"], "https", Some(&secret)).is_err(), "{key}");
+    }
+    let (_tmp, dir) = repo();
+    git(&dir, &["config", "http.postBuffer", "1000000"]);
+    assert!(command(&dir, Access::Server, &["version"], "https", Some(&secret)).is_ok());
+}
+
+#[test]
+fn coffre_qui_attend_annulable_aussitot() {
+    let (_tmp, dir) = repo();
+    let token: Token = Box::new(|_| {
+        std::thread::sleep(Duration::from_secs(30));
+        Ok(None)
+    });
+    let mut op = Operation::start(&dir, || {}, |c| c.sign_in("https://github.com/a/b", token)).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    op.cancel();
+    let start = Instant::now();
+    assert_eq!(wait(&mut op).unwrap_err().kind, Kind::Cancelled);
+    assert!(start.elapsed() < Duration::from_secs(2));
 }

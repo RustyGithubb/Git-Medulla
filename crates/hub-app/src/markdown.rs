@@ -1,7 +1,8 @@
 //! Lecture d'un document Markdown en blocs prêts à afficher. Aucun accès au disque ni au réseau.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
+use hub_core::documents::target;
 pub use pulldown_cmark::Alignment;
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
@@ -265,56 +266,8 @@ impl Builder<'_> {
         if lower.starts_with("https://") || lower.starts_with("http://") {
             return Some(Link::Web(url.to_owned()));
         }
-        local(url, self.dir, self.root).map(Link::File)
+        target(url, self.dir, self.root).map(Link::File)
     }
-}
-
-/// Fichier du projet désigné par une adresse relative. Tout ce qui en sort est refusé, notamment
-/// `\\serveur\partage`, que Windows irait chercher sur le réseau.
-fn local(url: &str, dir: &Path, root: &Path) -> Option<PathBuf> {
-    let path = url.split(['#', '?']).next().unwrap_or_default();
-    let path = decoded(path)?.replace('\\', "/");
-    if path.is_empty() || path.contains([':', '\0']) {
-        return None;
-    }
-    // « / » en tête : depuis la racine du projet, comme sur GitHub.
-    let (base, path) = match path.strip_prefix('/') {
-        Some(p) => (root, p),
-        None => (dir, path.as_str()),
-    };
-    let mut parts: Vec<_> = base.strip_prefix(root).ok()?.components().collect();
-    for c in Path::new(path).components() {
-        match c {
-            Component::Normal(_) => parts.push(c),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                parts.pop()?;
-            }
-            Component::RootDir | Component::Prefix(_) => return None,
-        }
-    }
-    Some(root.join(parts.iter().collect::<PathBuf>()))
-}
-
-/// Remplace les `%20` et semblables.
-fn decoded(url: &str) -> Option<String> {
-    let bytes = url.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = (bytes[i] == b'%').then(|| bytes.get(i + 1..i + 3)).flatten();
-        match hex.and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok()) {
-            Some(b) => {
-                out.push(b);
-                i += 3;
-            }
-            None => {
-                out.push(bytes[i]);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 /// Texte d'un passage en HTML, sans balises ni commentaires.
@@ -394,7 +347,7 @@ mod tests {
 
     #[test]
     fn rien_hors_du_projet() {
-        let ok = |url| local(url, &root().join("Docs"), root());
+        let ok = |url| target(url, &root().join("Docs"), root());
         assert_eq!(ok("../Art/a.png"), Some(root().join("Art").join("a.png")));
         assert_eq!(ok("/Art/a.png#x"), Some(root().join("Art").join("a.png")));
         assert_eq!(ok(r"Art\a%20b.png"), Some(root().join("Docs").join("Art").join("a b.png")));

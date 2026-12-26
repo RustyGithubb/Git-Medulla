@@ -11,6 +11,14 @@ use crate::{Error, Result, paths};
 /// Version du format de `config.toml`.
 pub const SCHEMA: u32 = 1;
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OtherEngine {
+    /// Version que le projet demandait lors du choix. S'il en demande une autre depuis, le choix ne vaut plus.
+    pub association: String,
+    pub dir: PathBuf,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -25,11 +33,43 @@ pub struct Config {
     pub engines: BTreeMap<String, PathBuf>,
     /// Projets sans `EngineAssociation` : chemin du `.uproject` → dossier du moteur choisi.
     pub project_engines: BTreeMap<PathBuf, PathBuf>,
+    /// Projets à ouvrir avec une autre version que la leur : chemin du `.uproject` → choix.
+    pub other_engines: BTreeMap<PathBuf, OtherEngine>,
+    /// Dernier projet ouvert dans Unreal : son image colore l'accueil.
+    pub last_opened: Option<PathBuf>,
+    /// « Continuer sans compte » : l'écran de connexion ne revient pas à chaque lancement.
+    pub without_account: bool,
+    pub signature: Signature,
+}
+
+/// Auteur des versions envoyées, visible par toute personne qui lit le dépôt.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Signature {
+    pub name: String,
+    pub email: String,
+}
+
+impl Signature {
+    pub fn is_complete(&self) -> bool {
+        !self.name.trim().is_empty() && !self.email.trim().is_empty()
+    }
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { schema: SCHEMA, scan_dirs: Vec::new(), pinned: BTreeSet::new(), hidden: BTreeSet::new(), engines: BTreeMap::new(), project_engines: BTreeMap::new() }
+        Config {
+            schema: SCHEMA,
+            scan_dirs: Vec::new(),
+            pinned: BTreeSet::new(),
+            hidden: BTreeSet::new(),
+            engines: BTreeMap::new(),
+            project_engines: BTreeMap::new(),
+            other_engines: BTreeMap::new(),
+            last_opened: None,
+            without_account: false,
+            signature: Signature::default(),
+        }
     }
 }
 
@@ -56,7 +96,7 @@ impl Config {
                     format!("{} : schema {schema} (connu : {SCHEMA})", path.display()),
                 ));
             }
-            Ok(Parsed::Config(config)) => return Ok(Loaded { config, warning: None }),
+            Ok(Parsed::Config(config)) => return Ok(Loaded { config: *config, warning: None }),
             Err(e) => e,
         };
         let copy = set_aside(path).map_err(|e| {
@@ -79,7 +119,7 @@ impl Config {
 }
 
 enum Parsed {
-    Config(Config),
+    Config(Box<Config>),
     TooRecent(i64),
 }
 
@@ -92,7 +132,7 @@ fn parse(bytes: &[u8]) -> std::result::Result<Parsed, String> {
     {
         return Ok(Parsed::TooRecent(schema));
     }
-    table.try_into().map(Parsed::Config).map_err(|e| e.to_string())
+    table.try_into().map(|c| Parsed::Config(Box::new(c))).map_err(|e| e.to_string())
 }
 
 /// Renomme le fichier abîmé, sans jamais écraser une copie précédente.
@@ -122,6 +162,8 @@ mod tests {
             pinned: BTreeSet::from([project.clone()]),
             hidden: BTreeSet::from([project.clone()]),
             engines: BTreeMap::from([("5.7".into(), dir.path().join("Moteur 5.7.4")), ("{0A1B-2C}".into(), dir.path().join("Compilé"))]),
+            last_opened: Some(project.clone()),
+            other_engines: BTreeMap::from([(project.clone(), OtherEngine { association: "5.6".into(), dir: dir.path().join("Moteur 5.7.4") })]),
             project_engines: BTreeMap::from([(project, dir.path().join("Moteur 5.7.4"))]),
             ..Config::default()
         };

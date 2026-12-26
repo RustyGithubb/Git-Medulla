@@ -16,6 +16,13 @@ pub fn config_file() -> Result<PathBuf> {
         .ok_or_else(|| Error::new("Dossier personnel introuvable. Vérifie ta session, puis relance le Hub.", "ProjectDirs::from : aucun dossier"))
 }
 
+/// Copies de secours de tous les projets.
+pub fn backups_dir() -> Result<PathBuf> {
+    directories::ProjectDirs::from("", "", APP)
+        .map(|d| d.data_local_dir().join("Copies de secours"))
+        .ok_or_else(|| Error::new("Dossier personnel introuvable. Vérifie ta session, puis relance le Hub.", "ProjectDirs::from : aucun dossier"))
+}
+
 /// Remplace un fichier d'un seul coup : l'ancien reste intact si l'écriture échoue.
 /// Crée le dossier si besoin.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {

@@ -15,6 +15,7 @@ Un atelier calme : l'interface est grise, les projets apportent la couleur. En u
 - Thème Monochrome : fonds, surfaces, filets, texte, bleu des liens (`tokens.rs` donne fichier et ligne).
 - Polices : titres Inter Bold, interface Ubuntu, texte Inter, code Hack.
 - Barre latérale en pilule flottante, sélection en pastille claire ; pilule ⚙️ en bas.
+- Depuis l'étape 2 : pilule Compte en haut à gauche, écran de connexion et panneau Compte, avec l'avatar GitHub.
 - En-tête sur-titre + grand titre, colonnes `pane_columns` avec colonne gauche de 260 px.
 - Barre de titre, option « Fusionner avec le système », styles Windows et macOS Custom (règle 12).
 - Matière de fenêtre (opaque, transparent, verre, aquarelle) et synchro Entraille (règle 13).
@@ -35,7 +36,7 @@ Un atelier calme : l'interface est grise, les projets apportent la couleur. En u
 | Bouton destructif | texte terracotta | liseré et texte `DANGER`, icône, séparé | distinction nette |
 
 ## Ce qui n'est pas repris
-Logo et raton laveur, galerie d'onglets, détachement d'onglets, heure en haut à droite, « Ne pas déranger », secousses et vague des panneaux, pastille liquide animée hors barre latérale et onglets, pilule Compte (elle arrivera à l'étape 2), onglets mail, calendrier, HyperPlanning et Blueprint, toute donnée ou tout identifiant.
+Logo et raton laveur, galerie d'onglets, détachement d'onglets, heure en haut à droite, « Ne pas déranger », secousses et vague des panneaux, pastille liquide animée hors barre latérale et onglets, bulles d'autres comptes et import d'une image de profil, onglets mail, calendrier, HyperPlanning et Blueprint, toute donnée ou tout identifiant.
 
 ## Identité propre
 - Laiton discret pour « il y a du nouveau » et la tuile choisie.
@@ -45,6 +46,24 @@ Logo et raton laveur, galerie d'onglets, détachement d'onglets, heure en haut �
 
 ## Lecteur PDF
 Un livre ouvert posé sur le fond : deux pages à plat, un pli et une ombre discrets, et pour seul mouvement la page qui tourne. L'effet ne doit jamais gêner la lecture : texte droit, ombres dans les marges, une seule page quand la fenêtre est trop petite, pas d'animation si le système demande de réduire les mouvements. Détails dans `composants.md`, « Lecteur ».
+
+## Échelle des tailles et des espaces
+Validée par Dorian. Valeurs déclarées une seule fois dans `crates/hub-app/src/theme.rs` ; aucune autre dans les écrans. Appliquée à la page projet et au panneau Récupérer ; les autres écrans suivent.
+
+**Textes**, depuis 14, × racine du nombre d'or (1,272) à chaque cran :
+
+| Catégorie | Taille | Usage |
+|---|---|---|
+| Détail | 11 | date, poids, chemin, auteur |
+| Corps | 14 | phrases, boutons, noms dans les listes |
+| Section | 18 | titre d'un bloc, avec une icône de 21 |
+| Panneau | 23 | titre d'un panneau |
+| Page | 37 | grand titre |
+| Nom sur l'image | 59, 47, 37, 29 ou 23 | la plus grande qui tient |
+
+**Espaces**, × nombre d'or (1,618) à chaque cran : 3 (nom et détail), 5 (icône et texte), 8 (même groupe), 13 (marge d'un bloc), 21 (entre deux blocs), 34 (entre deux parties), 55 (vide autour d'un message).
+
+**Le reste** : ligne ou bouton 34, ligne à deux textes 55 ; icônes 13 ou 21 ; arrondis 8, 13 (5 et 21 si besoin) ; deux colonnes 62 % / 38 % ; image du projet 466 × 178 (étroit 322 × 123), soit le carré du nombre d'or. Le carré « Ouvrir » (89, étroit 71) et les deux boutons empilés deux fois plus longs (178 × 89, étroit 142 × 71) gardent les proportions choisies par Dorian. Hors échelle : traits, anneau de focus, points du graphe et miniatures de documents, qui imitent une page.
 
 ## Tailles d'écran
 - Référence : 1024 × 640 (panneau des dernières versions et grand format + jaquettes des récents visibles sans défiler, calculé).

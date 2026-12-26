@@ -1,0 +1,20 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1.0",
+	"FriendlyName": "Hub",
+	"Description": "Réserver, envoyer et récupérer depuis Unreal, avec le Hub.",
+	"Category": "Editor",
+	"CreatedBy": "NOIREL Dorian",
+	"EnabledByDefault": true,
+	"CanContainContent": false,
+	"IsBetaVersion": true,
+	"Installed": false,
+	"Modules": [
+		{
+			"Name": "HubUnreal",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		}
+	]
+}

@@ -513,7 +513,7 @@ fn ini(texte: &str, groupe: &str, cle: &str) -> Option<String> {
 // --- Réglages › Apparence ------------------------------------------------------------------------
 
 /// Hauteur d'une tuile de matière (même hauteur que les aperçus de thème).
-const TUILE_H: f32 = 74.0;
+const TUILE_H: f32 = 89.0;
 
 /// Contenu de la section « Matière » des Réglages : quatre tuiles comme le choix
 /// du thème (aperçu en direct de chaque matière avec la teinte et l'opacité choisies), puis les seuls
@@ -523,7 +523,7 @@ pub fn reglages(ui: &mut egui::Ui, prefs: &mut MatierePrefs, etat: &Matiere, acc
     let v = etat.valeurs(prefs);
 
     indice(ui, t!("Fond de toute la fenêtre, derrière les cartes et les panneaux.", "Background of the whole window, behind cards and panels."));
-    ui.add_space(8.0);
+    ui.add_space(crate::theme::GAP);
 
     // Tuiles.
     let mut choix = v.matiere;
@@ -543,14 +543,14 @@ pub fn reglages(ui: &mut egui::Ui, prefs: &mut MatierePrefs, etat: &Matiere, acc
 
     // État du système (verre indisponible, fond d'écran illisible).
     if v.matiere == Kind::Verre && etat.verre_disponible() == Some(false) {
-        ui.add_space(4.0);
+        ui.add_space(crate::theme::GAP_ICON);
         indice(ui, t!("Verre indisponible ici : teinte translucide seule.", "Glass unavailable here: translucent tint only."));
     }
     if v.matiere == Kind::Aquarelle && etat.aquarelle_en_echec() {
-        ui.add_space(4.0);
+        ui.add_space(crate::theme::GAP_ICON);
         indice(ui, t!("Fond d'écran illisible : verre à la place.", "Wallpaper unreadable: glass instead."));
     }
-    ui.add_space(10.0);
+    ui.add_space(crate::theme::GAP_INSET);
 
     // Réglages de la matière choisie : la teinte toujours (synchro comprise), le reste selon la matière.
     ligne(ui, t!("Teinte", "Tint"), t!("Couleur posée sur le fond", "Colour laid over the background"), &mut |ui| {
@@ -586,7 +586,7 @@ pub fn reglages(ui: &mut egui::Ui, prefs: &mut MatierePrefs, etat: &Matiere, acc
     }
 
     // Synchro.
-    ui.add_space(4.0);
+    ui.add_space(crate::theme::GAP_ICON);
     let present = etat.entraille_present();
     let r = interrupteur(
         ui,
@@ -625,7 +625,7 @@ fn ligne(ui: &mut egui::Ui, titre: &str, aide: &str, add: &mut dyn FnMut(&mut eg
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| add(ui));
     });
-    ui.add_space(6.0);
+    ui.add_space(crate::theme::GAP);
 }
 
 /// Choix en tuiles, même dessin que les aperçus de thème : fond `BG`, encart d'aperçu (dessiné par
@@ -642,7 +642,7 @@ pub fn tuiles<T: PartialEq + Copy>(
     apercu: &dyn Fn(&egui::Painter, Rect, T),
 ) {
     use crate::theme;
-    let gap = 10.0;
+    let gap = theme::GAP;
     let cols = options.len().max(3) as f32;
     let w = ((ui.available_width() - gap * (cols - 1.0)) / cols).floor();
     ui.horizontal(|ui| {
@@ -653,12 +653,18 @@ pub fn tuiles<T: PartialEq + Copy>(
             let choisie = *valeur == t;
             let estompe = |c: Color32| if actif || choisie { c } else { c.gamma_multiply(0.45) };
             let p = ui.painter();
-            p.rect_filled(r, CornerRadius::same(10), theme::BG());
-            let encart = Rect::from_min_size(r.min + egui::vec2(10.0, 10.0), egui::vec2(r.width() - 20.0, 34.0));
-            p.rect_filled(encart, CornerRadius::same(6), theme::SURFACE());
+            p.rect_filled(r, CornerRadius::same(theme::RADIUS_BLOCK), theme::BG());
+            let encart = Rect::from_min_size(r.min + egui::Vec2::splat(theme::GAP), egui::vec2(r.width() - 2.0 * theme::GAP, theme::ROW));
+            p.rect_filled(encart, CornerRadius::same(theme::RADIUS), theme::SURFACE());
             apercu(&p.with_clip_rect(encart.shrink(1.0)), encart, t);
-            p.rect_stroke(encart, CornerRadius::same(6), egui::Stroke::new(1.0, theme::BORDER()), egui::StrokeKind::Inside);
-            p.text(egui::pos2(r.left() + 10.0, r.bottom() - 15.0), egui::Align2::LEFT_CENTER, nom, egui::FontId::proportional(12.5), estompe(theme::TEXT()));
+            p.rect_stroke(encart, CornerRadius::same(theme::RADIUS), egui::Stroke::new(1.0, theme::BORDER()), egui::StrokeKind::Inside);
+            p.text(
+                egui::pos2(r.left() + theme::GAP_INSET, r.bottom() - theme::GAP_BLOCK),
+                egui::Align2::LEFT_CENTER,
+                nom,
+                egui::FontId::proportional(theme::BODY),
+                estompe(theme::TEXT()),
+            );
             let trait_ = if choisie {
                 egui::Stroke::new(2.0, estompe(accent))
             } else if resp.hovered() && actif {
@@ -666,11 +672,11 @@ pub fn tuiles<T: PartialEq + Copy>(
             } else {
                 egui::Stroke::new(1.0, theme::BORDER())
             };
-            p.rect_stroke(r, CornerRadius::same(10), trait_, egui::StrokeKind::Inside);
+            p.rect_stroke(r, CornerRadius::same(theme::RADIUS_BLOCK), trait_, egui::StrokeKind::Inside);
             if !actif {
-                p.rect_filled(encart, CornerRadius::same(6), theme::BG().gamma_multiply(if choisie { 0.0 } else { 0.5 }));
+                p.rect_filled(encart, CornerRadius::same(theme::RADIUS), theme::BG().gamma_multiply(if choisie { 0.0 } else { 0.5 }));
             }
-            theme::focus_ring(p, &resp, r, 10);
+            theme::focus_ring(p, &resp, r, theme::RADIUS_BLOCK);
             resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, actif, choisie, nom));
             if actif && resp.clicked() {
                 *valeur = t;
@@ -703,7 +709,7 @@ fn apercu_matiere(p: &egui::Painter, encart: Rect, k: Kind, prefs: &MatierePrefs
         }
     }
     let alpha = if k == Kind::Opaque { 1.0 } else { v.opacite.clamp(0.0, 1.0) };
-    p.rect_filled(encart, CornerRadius::same(6), teinte(prefs, Valeurs { matiere: k, opacite: alpha, ..v }));
+    p.rect_filled(encart, CornerRadius::same(theme::RADIUS), teinte(prefs, Valeurs { matiere: k, opacite: alpha, ..v }));
     // Reflet du verre : fin trait clair en haut de l'encart.
     if k == Kind::Verre {
         p.hline(encart.x_range().shrink(6.0), encart.top() + 2.0, egui::Stroke::new(1.0, theme::TEXT().gamma_multiply(0.25)));
@@ -749,8 +755,8 @@ pub fn interrupteur(ui: &mut egui::Ui, on: &mut bool, titre: &str, aide: &str, a
     let cadre = egui::Frame::new()
         .fill(theme::SURFACE_HI())
         .stroke(egui::Stroke::new(1.0, theme::BORDER()))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(egui::Margin::symmetric(14, 10))
+        .corner_radius(CornerRadius::same(theme::RADIUS_BLOCK))
+        .inner_margin(egui::Margin::same(13))
         .show(ui, |ui| {
             if !actif {
                 ui.multiply_opacity(0.5);
@@ -777,18 +783,18 @@ pub fn interrupteur(ui: &mut egui::Ui, on: &mut bool, titre: &str, aide: &str, a
 
     // Interrupteur, calé à droite et centré verticalement dans le bloc.
     let t = ui.ctx().animate_bool_responsive(resp.id, *on);
-    let bouton = Rect::from_center_size(egui::pos2(zone.right() - 14.0 - 20.0, zone.center().y), egui::vec2(40.0, 22.0));
+    let bouton = Rect::from_center_size(egui::pos2(zone.right() - theme::GAP_INSET - 17.0, zone.center().y), egui::vec2(34.0, 21.0));
     let p = ui.painter();
     let estompe = |c: Color32| if actif { c } else { c.gamma_multiply(0.5) };
     let melange = |a: Color32, b: Color32| Color32::from_rgb(lerp_u8(a.r(), b.r(), t), lerp_u8(a.g(), b.g(), t), lerp_u8(a.b(), b.b(), t));
-    p.rect_filled(bouton, CornerRadius::same(11), estompe(melange(theme::BORDER(), accent)));
-    let x = bouton.left() + 11.0 + (bouton.width() - 22.0) * t;
+    p.rect_filled(bouton, CornerRadius::same(10), estompe(melange(theme::BORDER(), accent)));
+    let x = bouton.left() + 10.5 + (bouton.width() - 21.0) * t;
     p.circle_filled(egui::pos2(x, bouton.center().y), 8.0, estompe(melange(theme::TEXT_MUTED(), theme::BG())));
     if resp.hovered() && actif {
-        p.rect_stroke(zone, CornerRadius::same(10), egui::Stroke::new(1.0, theme::TEXT_MUTED()), egui::StrokeKind::Inside);
+        p.rect_stroke(zone, CornerRadius::same(theme::RADIUS_BLOCK), egui::Stroke::new(1.0, theme::TEXT_MUTED()), egui::StrokeKind::Inside);
     }
-    theme::focus_ring(p, &resp, zone, 10);
-    ui.add_space(6.0);
+    theme::focus_ring(p, &resp, zone, theme::RADIUS_BLOCK);
+    ui.add_space(crate::theme::GAP);
     resp
 }
 

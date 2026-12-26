@@ -115,11 +115,11 @@ fn versions_connues_du_serveur_sans_le_contacter() {
     let second = git(&dir, &["rev-parse", "HEAD"]);
 
     add_remote(&dir, &first);
-    assert_eq!(read(&dir), Status { unsent: true, remote: true, ..Status::default() });
+    assert_eq!(read(&dir), Status { unsent: true, remote: true, compared: true, ..Status::default() });
     git(&dir, &["update-ref", "refs/remotes/origin/main", &second]);
-    assert_eq!(read(&dir), Status { remote: true, ..Status::default() });
+    assert_eq!(read(&dir), Status { remote: true, compared: true, ..Status::default() });
     git(&dir, &["reset", "-q", "--hard", &first]);
-    assert_eq!(read(&dir), Status { incoming: true, remote: true, ..Status::default() });
+    assert_eq!(read(&dir), Status { incoming: true, remote: true, compared: true, ..Status::default() });
 
     // Copie de travail jamais envoyée.
     git(&dir, &["checkout", "-qb", "essai"]);

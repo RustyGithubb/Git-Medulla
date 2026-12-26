@@ -1,0 +1,11 @@
+# Lance la sauvegarde chaque nuit. À copier dans /etc/systemd/system.
+[Unit]
+Description=Sauvegarde de Forgejo, chaque nuit
+
+[Timer]
+OnCalendar=*-*-* 03:00
+# Serveur éteint à cette heure : rattrapée au démarrage.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

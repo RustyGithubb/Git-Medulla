@@ -84,5 +84,6 @@ fn unreadable(dir: &Path, e: &io::Error) -> Error {
 }
 
 pub(crate) fn is_ignored(name: &OsStr) -> bool {
-    IGNORED.iter().any(|i| name.eq_ignore_ascii_case(i))
+    // Clonage en cours, ou interrompu : projet incomplet.
+    IGNORED.iter().any(|i| name.eq_ignore_ascii_case(i)) || name.to_string_lossy().starts_with(crate::vcs::TEMPORARY)
 }

@@ -5,7 +5,7 @@ name: Compilation
 on:
   push:
     branches: [main]
-    paths: [".github/**", "crates/**", "tests/**", "docs/licences/**", "Cargo.toml", "Cargo.lock"]
+    paths: [".github/**", "crates/**", "plugin/**", "tests/**", "docs/licences/**", "Cargo.toml", "Cargo.lock"]
   workflow_dispatch:
 
 permissions:
@@ -33,12 +33,12 @@ jobs:
         shell: bash
       - uses: Swatinem/rust-cache@v2
       - name: Compilation
-        run: cargo build --release --locked -p hub-app
+        run: cargo build --release --locked -p hub-app -p hub-cli
       - name: Assemblage
         shell: bash
         run: |
           mkdir -p ue-hub
-          cp target/release/ue-hub.exe LICENSE ue-hub/
+          cp target/release/ue-hub.exe target/release/hub-cli.exe LICENSE ue-hub/
           cp -r docs/licences ue-hub/licences
       - uses: actions/upload-artifact@v7
         with:
@@ -78,13 +78,13 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: Swatinem/rust-cache@v2
       - name: Compilation
-        run: cargo build --release --locked -p hub-app
+        run: cargo build --release --locked -p hub-app -p hub-cli
       # En archive : sans elle, GitHub retire le droit d'exécution.
       - name: Assemblage
         shell: bash
         run: |
           mkdir -p ue-hub
-          cp target/release/ue-hub LICENSE ue-hub/
+          cp target/release/ue-hub target/release/hub-cli LICENSE ue-hub/
           cp -r docs/licences ue-hub/licences
           tar -czf ue-hub-rocky10.tar.gz ue-hub
       - uses: actions/upload-artifact@v7
