@@ -317,7 +317,7 @@ impl Library {
         let mut panel = std::mem::replace(&mut self.receiving.panel, Panel::new("recuperer"));
         // Lancé depuis le Hub : son éditeur n'est pas encore forcément visible.
         let opened = self.opening.iter().any(|(f, _)| *f == file);
-        let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let name = hub_core::projects::name(&file);
         let mut action = None;
         let r = &mut self.receiving;
         // Échap répond « Annuler » à la question, sans fermer le panneau.
@@ -458,7 +458,7 @@ fn body(ui: &mut egui::Ui, stage: &Stage, opened: bool, confirm: bool, pick: &mu
                     ui.add_space(theme::GAP_INSET);
                 }
                 if in_use {
-                    unreal(ui, &mut action);
+                    in_editor(ui, &mut action);
                     ui.add_space(theme::GAP_INSET);
                 }
                 repaired(ui, p, &mut action);
@@ -474,7 +474,7 @@ fn body(ui: &mut egui::Ui, stage: &Stage, opened: bool, confirm: bool, pick: &mu
                 details(ui, plan, false, bottom, opening, |ui| {
                     repaired(ui, p, &mut action);
                     if in_use {
-                        unreal(ui, &mut action);
+                        in_editor(ui, &mut action);
                     }
                 });
             }
@@ -893,12 +893,12 @@ pub(super) fn version(ui: &mut egui::Ui, v: &Version) {
     });
 }
 
-fn unreal(ui: &mut egui::Ui, action: &mut Option<Do>) {
+fn in_editor(ui: &mut egui::Ui, action: &mut Option<Do>) {
     widgets::banner(
         ui,
         &icons::WARNING,
         theme::ACCENT(),
-        t!("Unreal est ouvert sur ce projet, ferme-le", "Unreal is open on this project, close it"),
+        t!("Ce projet est ouvert dans son éditeur, ferme-le", "This project is open in its editor, close it"),
         t!(
             "Il garde des assets ouverts : les remplacer maintenant pourrait les abîmer. Git Medulla ne ferme rien à ta place.",
             "It keeps assets open: replacing them now could damage them. Git Medulla closes nothing for you."
@@ -970,7 +970,7 @@ pub(super) fn repair_banner(ui: &mut egui::Ui, repair: &vcs::Repair) -> Option<P
 
 fn failed(ui: &mut egui::Ui, f: &Failure, action: &mut Option<Do>) {
     if f.kind == Kind::InUse {
-        return unreal(ui, action);
+        return in_editor(ui, action);
     }
     let title = match f.kind {
         Kind::Offline => t!("Hors ligne", "Offline"),
@@ -1032,7 +1032,7 @@ fn foot(ui: &mut egui::Ui, stage: &Stage, opened: bool, quitting: bool, pick: &P
                 }
                 action = action.take().or(close(ui, t!("Fermer", "Close")));
                 if in_use {
-                    t!("Ferme Unreal pour récupérer.", "Close Unreal to get them.")
+                    t!("Ferme l'éditeur pour récupérer.", "Close the editor to get them.")
                 } else if missing > 0 {
                     t!("Choisis une version pour chaque fichier. Rien n'est remplacé avant ce bouton.", "Choose a version for each file. Nothing is replaced before this button.")
                 } else {
@@ -1044,7 +1044,7 @@ fn foot(ui: &mut egui::Ui, stage: &Stage, opened: bool, quitting: bool, pick: &P
             }
             (Stage::Running { .. }, _) => {
                 action = close(ui, t!("Fermer", "Close"));
-                t!("N'ouvre pas le projet dans Unreal pendant la récupération.", "Do not open the project in Unreal during the update.")
+                t!("N'ouvre pas le projet pendant la récupération.", "Do not open the project during the update.")
             }
             (Stage::Waiting | Stage::Checking(_), _) => {
                 action = close(ui, t!("Annuler", "Cancel"));
@@ -1146,7 +1146,12 @@ mod tests {
                 None,
                 vec!["4000 fichiers", "remise en ordre", "Ouvrir les copies de secours"],
             ),
-            ("unreal", Stage::Ready(Prepared { in_use: true, ..ready(Some(plan(3))) }), None, vec!["Unreal est ouvert sur ce projet, ferme-le", "Ferme Unreal pour récupérer."]),
+            (
+                "unreal",
+                Stage::Ready(Prepared { in_use: true, ..ready(Some(plan(3))) }),
+                None,
+                vec!["Ce projet est ouvert dans son éditeur, ferme-le", "Ferme l'éditeur pour récupérer."],
+            ),
             ("remplacer", Stage::Ready(ready(Some(across))), Some(false), vec!["Remplacer Vagues.wav ?", "Copier puis remplacer", "Annuler"]),
             (
                 "conflit",

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use hub_core::config::Config;
+use hub_core::projects::Kind;
 use hub_core::projects::engines::{self, Detected, Engine};
 use hub_core::projects::metadata::{self, Metadata};
 use hub_core::projects::{self, Project, Scan};
@@ -121,7 +122,7 @@ pub struct Pictured {
 
 impl Pictured {
     fn image(&self, size: (u32, u32)) -> Option<egui::ColorImage> {
-        metadata::thumbnails(&self.project, self.engine.as_deref()).iter().find_map(|f| thumbnail(f, size))
+        metadata::thumbnails(&self.project, self.engine.as_deref()).iter().find_map(|f| picture(f, size, self.project.kind()))
     }
 }
 
@@ -211,26 +212,77 @@ pub fn backdrop(ctx: &egui::Context, project: Pictured) -> Job<Option<egui::Colo
 }
 
 /// L'image d'une carte, et la même sous un verre dépoli. Hors du fil de l'interface.
-pub fn still(file: &Path) -> Option<[egui::ColorImage; 2]> {
-    let image = thumbnail(file, THUMB)?;
+pub fn still(file: &Path, kind: Kind) -> Option<[egui::ColorImage; 2]> {
+    let image = picture(file, THUMB, kind)?;
     let frosted = crate::verre::card(&image);
     Some([image, frosted])
 }
 
 /// Comme `cover`, d'une image déjà connue.
-pub fn cover_of(ctx: &egui::Context, image: PathBuf) -> Job<Option<egui::ColorImage>> {
-    Job::start(ctx, move || thumbnail(&image, COVER))
+pub fn cover_of(ctx: &egui::Context, image: PathBuf, kind: Kind) -> Job<Option<egui::ColorImage>> {
+    Job::start(ctx, move || picture(&image, COVER, kind))
 }
 
 /// Comme `backdrop`, d'une image déjà connue.
-pub fn scene_of(ctx: &egui::Context, image: PathBuf) -> Job<Option<egui::ColorImage>> {
-    Job::start(ctx, move || thumbnail(&image, BACKDROP).map(|i| crate::verre::glass(&i)))
+pub fn scene_of(ctx: &egui::Context, image: PathBuf, kind: Kind) -> Job<Option<egui::ColorImage>> {
+    Job::start(ctx, move || picture(&image, BACKDROP, kind).map(|i| crate::verre::glass(&i)))
+}
+
+/// Image d'un projet : la sienne, ou le logo de l'app sur un fond de sa couleur.
+fn picture(file: &Path, size: (u32, u32), kind: Kind) -> Option<egui::ColorImage> {
+    if kind == Kind::Plain { plate(&decode(file)?.to_rgba8(), size) } else { thumbnail(file, size) }
+}
+
+/// Le contenu fait foi, pas l'extension.
+fn decode(file: &Path) -> Option<image::DynamicImage> {
+    image::ImageReader::open(file).ok()?.with_guessed_format().ok()?.decode().ok()
+}
+
+/// Logo posé sur une teinte proche de sa couleur majoritaire. `None` : logo vide.
+fn plate(logo: &image::RgbaImage, (w, h): (u32, u32)) -> Option<egui::ColorImage> {
+    // Démesurée, elle remplirait la mémoire en étant redimensionnée.
+    if logo.width().max(logo.height()) > 8192 {
+        return None;
+    }
+    let side = (h as f32 * (1.0 - crate::theme::GOLDEN)).round();
+    let scale = side / logo.width().max(logo.height()) as f32;
+    let fit = |n: u32| ((n as f32 * scale).round() as u32).max(1);
+    let logo = image::imageops::resize(logo, fit(logo.width()), fit(logo.height()), image::imageops::FilterType::CatmullRom);
+
+    // Couleur la plus présente, à 32 près, puis sa moyenne.
+    let mut bins = std::collections::HashMap::<[u8; 3], (u32, [u32; 3])>::new();
+    let solid = logo.pixels().filter(|p| p[3] > 200);
+    for p in solid {
+        let bin = bins.entry([p[0] / 32, p[1] / 32, p[2] / 32]).or_default();
+        bin.0 += 1;
+        (0..3).for_each(|i| bin.1[i] += u32::from(p[i]));
+    }
+    let full: u32 = bins.values().map(|b| b.0).sum();
+    let (count, sum) = bins.into_values().max()?;
+    let main = sum.map(|s| s as f32 / count as f32);
+    let light = 0.299 * main[0] + 0.587 * main[1] + 0.114 * main[2] > 128.0;
+    // Un simple tracé se perdrait dans une teinte trop proche.
+    let drawn = f64::from(full) < 0.5 * f64::from(logo.width() * logo.height());
+    let tint = main.map(|c| match (light, drawn) {
+        (true, false) => c * 0.8,
+        (true, true) => c * 0.25,
+        (false, false) => c + (255.0 - c) * 0.12,
+        (false, true) => c + (255.0 - c) * 0.7,
+    });
+
+    let mut out = image::RgbaImage::from_pixel(w, h, image::Rgba([tint[0] as u8, tint[1] as u8, tint[2] as u8, 255]));
+    // Dans la bande d'une page, le logo passerait sous les boutons : la teinte seule.
+    if (w, h) != COVER {
+        // Au milieu de ce que le nom laisse libre, en bas.
+        let (x, y) = ((w - logo.width()) / 2, (h as f32 * 0.4) as i64 - i64::from(logo.height() / 2));
+        image::imageops::overlay(&mut out, &logo, i64::from(x), y);
+    }
+    Some(egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &out))
 }
 
 /// Image recadrée et redimensionnée. `None` : absente ou illisible.
 pub fn thumbnail(file: &Path, size: (u32, u32)) -> Option<egui::ColorImage> {
-    // Le contenu fait foi, pas l'extension.
-    let image = image::ImageReader::open(file).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    let image = decode(file)?;
     // Recadrée avant d'être redimensionnée : une image très allongée remplirait la mémoire.
     let (w, h) = (image.width(), image.height());
     let cw = w.min((u64::from(h) * u64::from(size.0) / u64::from(size.1)).max(1) as u32);
@@ -284,6 +336,22 @@ mod tests {
         assert_eq!(thumbnail(&good, THUMB).unwrap().size, [640, 360], "image très allongée");
         assert!(thumbnail(&bad, THUMB).is_none());
         assert!(thumbnail(&dir.path().join("absente.png"), THUMB).is_none());
+    }
+
+    #[test]
+    fn logo_sur_une_teinte_de_sa_couleur() {
+        let square =
+            |inner: [u8; 4], outer: [u8; 4]| image::RgbaImage::from_fn(100, 100, |x, y| image::Rgba(if (30..70).contains(&x) && (30..70).contains(&y) { inner } else { outer }));
+        let at = |i: &egui::ColorImage, x: usize, y: usize| i.pixels[y * i.size[0] + x];
+        // Fond bleu, dessin blanc : une teinte bleue, un peu différente.
+        let full = plate(&square([255; 4], [20, 60, 200, 255]), THUMB).unwrap();
+        assert_eq!((full.size, at(&full, 320, 144)), ([640, 360], egui::Color32::WHITE));
+        let tint = at(&full, 0, 0);
+        assert!(tint.b() > tint.r() + 100 && tint != egui::Color32::from_rgb(20, 60, 200), "{tint:?}");
+        // Un tracé blanc sur du vide reste lisible.
+        let drawn = plate(&square([255; 4], [0; 4]), THUMB).unwrap();
+        assert!(at(&drawn, 0, 0).r() < 80 && at(&drawn, 320, 144).r() > 250);
+        assert!(plate(&image::RgbaImage::new(10, 10), THUMB).is_none(), "vide");
     }
 
     #[test]

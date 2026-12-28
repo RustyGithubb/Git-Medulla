@@ -61,7 +61,8 @@ impl Library {
     }
 
     pub(super) fn look_plugin(&mut self, file: &Path) {
-        let row = self.rows.iter().find(|r| r.project.file == file);
+        // Le plugin n'existe que pour Unreal.
+        let row = self.rows.iter().find(|r| r.project.file == file && r.project.kind() == hub_core::projects::Kind::Unreal);
         self.plugging.known = row.and_then(|r| r.engine.as_ref().ok()).map(|e| (file.to_path_buf(), vcs::plugin(file, e)));
     }
 
@@ -113,7 +114,7 @@ impl Library {
 
     pub fn show_plugging(&mut self, ctx: &egui::Context) {
         let file = self.plugging.file.clone();
-        let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let name = hub_core::projects::name(&file);
         let engine = self.rows.iter().find(|r| r.project.file == file).and_then(|r| r.engine.as_ref().ok()).map(|e| e.version.to_string()).unwrap_or_default();
         let mut panel = std::mem::replace(&mut self.plugging.panel, Panel::new("plugin"));
         let mut action = None;

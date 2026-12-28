@@ -11,7 +11,7 @@ use hub_core::config::Config;
 use hub_core::handoff::{self, Request};
 use hub_core::projects::engines::{self, Detected, Engine};
 use hub_core::projects::metadata::Metadata;
-use hub_core::projects::{Project, launch};
+use hub_core::projects::{self, Kind, Project, launch};
 use hub_core::{Error, Result, vcs};
 
 mod branching;
@@ -37,6 +37,8 @@ mod server;
 mod tasks;
 mod versions;
 mod writing;
+
+pub use home::logo;
 
 use crate::app::Page;
 use crate::jobs::{self, Detail, Details, Found, Job, Poll, Scanning};
@@ -75,6 +77,8 @@ enum Pick {
 }
 
 pub struct Library {
+    /// Onglet affiché, ou celui du projet ouvert.
+    tab: Kind,
     config: Config,
     /// `None` : réglages illisibles ou trop récents, rien ne doit être enregistré par-dessus.
     file: Option<PathBuf>,
@@ -154,6 +158,11 @@ pub struct Library {
 }
 
 impl Row {
+    /// Ce qui empêche de l'ouvrir : son fichier, ou son moteur s'il lui en faut un.
+    fn problem(&self) -> Option<&Error> {
+        self.project.problem.as_ref().or(self.engine.as_ref().err().filter(|_| self.project.kind() != Kind::Plain))
+    }
+
     fn pictured(&self) -> jobs::Pictured {
         jobs::Pictured { project: self.project.clone(), engine: self.engine.as_ref().ok().map(|e| e.dir.clone()) }
     }
@@ -181,6 +190,7 @@ impl Library {
 
     pub fn with(config: Config, file: Option<PathBuf>, config_error: Option<Error>) -> Library {
         Library {
+            tab: Kind::Unreal,
             first_run: config.scan_dirs.is_empty(),
             config,
             file,
@@ -235,6 +245,7 @@ impl Library {
 
     /// Prépare la page du projet qui s'ouvre : image en grand et documents.
     pub fn enter(&mut self, ctx: &egui::Context, file: &Path) {
+        self.tab = Kind::of(file);
         self.enter_server(ctx, file);
         self.enter_notes(ctx, file);
         self.enter_tasks(ctx, file);
@@ -319,6 +330,10 @@ impl Library {
 
     pub fn cloning_open(&self) -> bool {
         self.cloning.is_open()
+    }
+
+    pub fn tab(&self) -> Kind {
+        self.tab
     }
 
     pub fn config(&self) -> &Config {
@@ -426,7 +441,10 @@ impl Library {
             Poll::Waiting => true,
             Poll::Done(Some(detail)) => {
                 let e = Error::new(
-                    t!("Unreal s'est arrêté au démarrage. Essaie d'ouvrir le projet depuis Unreal.", "Unreal stopped while starting. Try opening the project from Unreal."),
+                    t!(
+                        format!("{0} s'est arrêté au démarrage. Essaie d'ouvrir le projet depuis {0}.", Kind::of(file).editor()),
+                        format!("{0} stopped while starting. Try opening the project from {0}.", Kind::of(file).editor())
+                    ),
                     detail,
                 );
                 *error = Some((file.clone(), e));
@@ -436,11 +454,14 @@ impl Library {
         });
     }
 
-    /// Projet dont l'image colore l'accueil : le dernier ouvert, sinon le dernier modifié.
+    /// Projet dont l'image colore l'onglet : le dernier ouvert, sinon le dernier modifié.
     fn backdrop_project(&self) -> Option<&Row> {
-        let shown = |r: &&Row| !self.config.hidden.contains(&r.project.file);
+        let shown = |r: &&Row| r.project.kind() == self.tab && !self.config.hidden.contains(&r.project.file);
         let pictured = |r: &Row| self.infos.get(&r.project.file).is_some_and(|i| i.thumbnail.is_some());
+        let launched = |r: &&Row| self.config.launches.get(&r.project.file).copied();
         let last = self.rows.iter().filter(shown).find(|r| Some(&r.project.file) == self.config.last_opened.as_ref());
+        // Le dernier ouvert est dans un autre onglet.
+        let last = last.or_else(|| self.rows.iter().filter(shown).filter(|r| self.config.last_opened.is_some() && launched(r).is_some()).max_by_key(launched));
         if let Some(row) = last
             && (pictured(row) || self.infos.get(&row.project.file).is_none_or(|i| i.metadata.is_none()))
         {
@@ -449,7 +470,7 @@ impl Library {
         }
         // Les dates arrivent une à une : le fond ne doit pas changer à chacune.
         let date = |r: &Row| self.infos.get(&r.project.file).and_then(|i| i.metadata);
-        if self.rows.iter().any(|r| date(r).is_none()) {
+        if self.rows.iter().filter(shown).any(|r| date(r).is_none()) {
             return None;
         }
         self.rows.iter().filter(shown).filter(|r| pictured(r)).max_by_key(|r| date(r).and_then(|m| m.modified))
@@ -458,7 +479,7 @@ impl Library {
     /// Le projet du fond a été masqué ou retiré, ou n'a plus d'image.
     fn backdrop_gone(&self) -> bool {
         self.backdrop.as_ref().is_some_and(|b| {
-            let listed = self.rows.iter().any(|r| r.project.file == b.file) && !self.config.hidden.contains(&b.file);
+            let listed = Kind::of(&b.file) == self.tab && self.rows.iter().any(|r| r.project.file == b.file) && !self.config.hidden.contains(&b.file);
             !listed || self.infos.get(&b.file).is_none_or(|i| i.thumbnail.is_none())
         })
     }
@@ -595,7 +616,7 @@ impl Library {
                     self.scan(ctx);
                 }
             }
-            Pick::OpenWith(file) => match engines::at(&dir) {
+            Pick::OpenWith(file) => match engines::at(Kind::of(file), &dir) {
                 Ok(engine) => self.always_with(ctx, file, &engine),
                 Err(e) => self.engine_error = Some((file.clone(), e)),
             },
@@ -614,7 +635,7 @@ impl Library {
                         }
                     }
                     // Un vrai moteur, mais d'une autre version : gardé pour ce projet seul.
-                    Err(e) => match engines::at(&dir) {
+                    Err(e) => match engines::at(project.kind(), &dir) {
                         Ok(engine) => self.always_with(ctx, &project.file, &engine),
                         Err(_) => self.engine_error = Some((project.file.clone(), e)),
                     },
@@ -655,19 +676,29 @@ impl Library {
         self.receiving.running(file) || self.sending.running(file) || self.configuring.busy(file) || self.branching.busy(file) || self.plugging.busy(file)
     }
 
-    /// Raison de ne pas pouvoir ouvrir le projet dans Unreal.
+    /// Raison de ne pas pouvoir ouvrir le projet.
     fn unopenable(&self, i: usize) -> Option<String> {
         let row = &self.rows[i];
         let file = &row.project.file;
-        match row.project.problem.as_ref().or(row.engine.as_ref().err()) {
+        match row.problem() {
+            // Ouvrir le dossier ne dérange rien.
+            _ if row.project.kind() == Kind::Plain => None,
             Some(e) => Some(e.message.clone()),
             None if self.changing(file) => Some(t!("Opération en cours : attends la fin", "Operation in progress: wait for the end").to_owned()),
-            None => self.opening.iter().any(|(f, _)| f == file).then(|| t!("Déjà ouvert dans Unreal", "Already open in Unreal").to_owned()),
+            None => self.opening.iter().any(|(f, _)| f == file).then(|| already_open(row.project.kind())),
         }
     }
 
     fn open(&mut self, ctx: &egui::Context, i: usize) {
         let file = &self.rows[i].project.file;
+        if self.rows[i].project.kind() == Kind::Plain {
+            let file = file.clone();
+            self.open_folder(i);
+            if self.open_error.is_none() {
+                self.opened(file);
+            }
+            return;
+        }
         if self.opening.iter().any(|(f, _)| f == file) || self.changing(file) {
             return;
         }
@@ -690,24 +721,34 @@ impl Library {
             Ok(child) => {
                 self.open_error = None;
                 self.opening.push((row.project.file.clone(), jobs::watch(ctx, child)));
-                let opened = Some(row.project.file.clone());
-                self.change(|c| {
-                    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                    c.launches.extend(opened.clone().map(|file| (file, now)));
-                    c.last_opened = opened;
-                });
+                let file = row.project.file.clone();
+                self.opened(file);
             }
             Err(e) => self.open_error = Some((row.project.file.clone(), e)),
         }
     }
 
-    /// Renvoie la page du projet choisi.
-    pub fn page(&mut self, ui: &mut egui::Ui) -> Option<Page> {
+    /// Retient que ce projet vient d'être ouvert.
+    fn opened(&mut self, file: PathBuf) {
+        self.change(|c| {
+            let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            c.launches.insert(file.clone(), now);
+            c.last_opened = Some(file);
+        });
+    }
+
+    /// Un onglet ; renvoie la page du projet choisi.
+    pub fn page(&mut self, ui: &mut egui::Ui, tab: Kind) -> Option<Page> {
+        self.tab = tab;
+        if self.home.tab != tab {
+            // Le filtre et la recherche d'un onglet ne suivent pas dans l'autre.
+            self.home = home::Home::new(tab);
+        }
         if self.backdrop.iter().chain(&self.hover.scenes).any(|b| b.texture.is_some()) {
             // Ce fondu peindrait la couleur unie du fond par-dessus l'image.
             ui.spacing_mut().scroll.fade.strength = 0.0;
         }
-        scrolled(ui, "bibliotheque", |ui| {
+        scrolled(ui, &format!("bibliotheque {tab:?}"), |ui| {
             if self.first_run {
                 self.first_run_page(ui);
                 None
@@ -724,7 +765,7 @@ impl Library {
         column.min.x += (column.width() - width) / 2.0;
         ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
             ui.set_width(width);
-            widgets::page_header(ui, t!("Tes dossiers Unreal", "Your Unreal folders"));
+            widgets::page_header(ui, t!("Tes dossiers de projets", "Your project folders"));
             self.notices(ui, None);
             widgets::card(ui, |ui| self.dirs(ui));
             let n = self.config.scan_dirs.len();
@@ -735,7 +776,7 @@ impl Library {
                     if found {
                         ui.label(count(self.rows.len()));
                     } else {
-                        ui.label(t!("Aucun fichier .uproject ici.", "No .uproject file here."));
+                        ui.label(t!("Aucun projet ici.", "No project here."));
                     }
                 });
             }
@@ -803,7 +844,7 @@ impl Library {
     /// `file` : projet affiché ; les ouvertures ratées des autres n'y ont pas leur place.
     fn notices(&mut self, ui: &mut egui::Ui, file: Option<&Path>) {
         let open_error = self.open_error.as_ref().filter(|(f, _)| file.is_none_or(|file| file == f)).map(|(f, e)| {
-            let name = f.file_stem().unwrap_or_default().to_string_lossy();
+            let name = projects::name(f);
             if file.is_some() { e.clone() } else { Error::new(format!("{name} : {}", e.message), &e.detail) }
         });
         for (i, error) in [&self.config_error, &open_error].into_iter().flatten().chain(&self.warnings).enumerate() {
@@ -877,11 +918,23 @@ impl Library {
         }
     }
 
-    /// Section « Moteurs Unreal » des réglages : une ligne par moteur demandé par les projets.
-    pub fn engines_settings(&mut self, ui: &mut egui::Ui) {
+    /// Section « Unity » des réglages : son onglet, et ses éditeurs.
+    pub fn unity_settings(&mut self, ui: &mut egui::Ui) {
+        let mut on = self.config.unity;
+        let help = t!("Montre tes projets Unity dans leur propre onglet", "Shows your Unity projects in their own tab");
+        if crate::matiere::interrupteur(ui, &mut on, t!("Onglet Unity", "Unity tab"), help, theme::ACCENT(), true).changed() || on != self.config.unity {
+            self.change(|c| c.unity = on);
+        }
+        if self.config.unity {
+            self.engines_settings(ui, Kind::Unity);
+        }
+    }
+
+    /// Moteurs dans les réglages : une ligne par moteur demandé par les projets.
+    pub fn engines_settings(&mut self, ui: &mut egui::Ui, kind: Kind) {
         // Une ligne par moteur, et une par projet qui n'indique pas le sien.
         let mut wanted: BTreeMap<String, usize> = BTreeMap::new();
-        for (i, row) in self.rows.iter().enumerate().filter(|(_, r)| r.project.problem.is_none()) {
+        for (i, row) in self.rows.iter().enumerate().filter(|(_, r)| r.project.kind() == kind && r.project.problem.is_none()) {
             let id = if engines::unspecified(&row.project) { row.project.file.display().to_string() } else { project::engine_label(&row.project) };
             wanted.entry(id).or_insert(i);
         }
@@ -911,7 +964,7 @@ impl Library {
                 });
             });
         }
-        if let Some((_, e)) = &self.engine_error {
+        if let Some((_, e)) = self.engine_error.as_ref().filter(|(f, _)| Kind::of(f) == kind) {
             widgets::error(ui, e);
         }
         if let Some(i) = choose {
@@ -965,8 +1018,15 @@ pub fn ago(d: Duration) -> String {
     t!(format!("il y a {n} {fr}{s}"), format!("{n} {en}{s_en} ago"))
 }
 
+fn already_open(kind: Kind) -> String {
+    t!(format!("Déjà ouvert dans {}", kind.editor()), format!("Already open in {}", kind.editor()))
+}
+
 /// « 5.7 » et « UE_5.7 » → « Unreal 5.7 » ; un identifiant désigne un moteur compilé.
-fn engine_name(association: &str) -> String {
+fn engine_name(kind: Kind, association: &str) -> String {
+    if kind == Kind::Unity {
+        return format!("Unity {association}");
+    }
     let id = association.strip_prefix("UE_").unwrap_or(association);
     if id.starts_with(|c: char| c.is_ascii_digit()) && id.contains('.') { format!("Unreal {id}") } else { t!(format!("Moteur compilé {id}"), format!("Custom engine {id}")) }
 }

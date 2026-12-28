@@ -1,4 +1,4 @@
-//! Projets Unreal du compte qui ne sont pas sur cette machine, et leur image. Seule la liste des fichiers d'un dépôt
+//! Projets du compte qui ne sont pas sur cette machine, et leur image. Seule la liste des fichiers d'un dépôt
 //! est lue, jamais le dépôt entier. Elle est gardée à côté des réglages : un dépôt inchangé n'est pas redemandé.
 
 use std::collections::{BTreeMap, HashSet};
@@ -12,20 +12,22 @@ use sha2::{Digest, Sha256};
 
 use super::{Github, Kind, MAX_ANSWER, Repository, Result, check, failure, json, network};
 use crate::paths;
-use crate::projects::{Project, is_ignored, metadata};
+use crate::projects::{self, Project, is_passed_over, metadata};
+use crate::vcs::BINARIES;
 
 /// Dépôts lus en même temps.
 const WORKERS: usize = 6;
 const MAX_IMAGE: u64 = 32 * 1024 * 1024;
 /// À augmenter quand `find` cherche autrement : les dépôts inchangés sont alors relus.
-const RULES: u32 = 2;
+const RULES: u32 = 4;
 /// Une référence de Git LFS est un petit texte.
 const LFS: &[u8] = b"version https://git-lfs";
 const MAX_REFERENCE: usize = 1024;
 
-/// Projet Unreal d'un dépôt.
+/// Projet d'un dépôt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Online {
+    pub kind: projects::Kind,
     pub name: String,
     pub repository: Repository,
     /// Octets à télécharger. `None` : ses gros fichiers sont rangés à part, leur poids n'est pas connu.
@@ -36,8 +38,8 @@ pub struct Online {
 
 impl Online {
     /// Sans image.
-    pub fn new(name: String, repository: Repository, size: Option<u64>) -> Online {
-        Online { name, repository, size, pictures: Vec::new() }
+    pub fn new(kind: projects::Kind, name: String, repository: Repository, size: Option<u64>) -> Online {
+        Online { kind, name, repository, size, pictures: Vec::new() }
     }
 }
 
@@ -49,13 +51,15 @@ struct Known {
     /// Les `RULES` de cette lecture.
     #[serde(default)]
     rules: u32,
-    /// `None` : pas un projet Unreal.
+    /// `None` : dépôt vide, ou sources du moteur.
     project: Option<Found>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Found {
-    /// Chemin du `.uproject` dans le dépôt.
+    #[serde(default)]
+    kind: projects::Kind,
+    /// Chemin du `.uproject` dans le dépôt, ou de `ProjectSettings`. Vide sans moteur.
     file: String,
     size: Option<u64>,
     /// Identifiants Git des images.
@@ -107,7 +111,7 @@ impl Github {
         self.dir.join("en-ligne")
     }
 
-    /// Projets Unreal des dépôts du compte, les plus récents devant, sans ceux de `here` : les dossiers des projets de
+    /// Projets des dépôts du compte, les plus récents devant, sans ceux de `here` : les dossiers des projets de
     /// cette machine. Un dépôt illisible est passé, et sera relu la prochaine fois.
     pub fn online(&self, here: &[PathBuf], cancel: &AtomicBool) -> Result<Vec<Online>> {
         let account = self.account().ok_or_else(|| failure(Kind::SignedOut, "aucun compte"))?;
@@ -139,8 +143,9 @@ impl Github {
         let here: HashSet<String> = here.iter().filter_map(|dir| crate::vcs::github_repository(dir).ok()?).map(|r| r.to_lowercase()).collect();
         let found = repositories.into_iter().filter_map(|r| {
             let found = known.get(&full(&r))?.project.clone()?;
-            let name = Path::new(&found.file).file_stem()?.to_string_lossy().into_owned();
-            (!here.contains(&full(&r).to_lowercase())).then_some(Online { name, repository: r, size: found.size, pictures: found.pictures })
+            // Unity ou sans moteur : le nom du dossier, et à la racine celui du dépôt.
+            let name = Some(projects::name(Path::new(&found.file))).filter(|n| !n.is_empty()).unwrap_or_else(|| r.name.clone());
+            (!here.contains(&full(&r).to_lowercase())).then_some(Online { kind: found.kind, name, repository: r, size: found.size, pictures: found.pictures })
         });
         Ok(found.collect())
     }
@@ -186,10 +191,11 @@ impl Github {
 
     fn project_of(&self, repository: &str, token: &str) -> Result<Option<Found>> {
         let Some(tree) = self.tree(repository, true, token)? else { return Ok(None) };
-        let found = find(&tree.tree);
-        if found.is_none() && tree.truncated {
+        let found = find(repository, &tree.tree);
+        if tree.truncated && found.as_ref().is_none_or(|f| f.kind == projects::Kind::Plain) {
             // Coupée avant le projet, qui est souvent à la racine.
-            return Ok(self.tree(repository, false, token)?.and_then(|t| find(&t.tree)).map(|f| Found { size: None, ..f }));
+            let top = self.tree(repository, false, token)?.and_then(|t| find(repository, &t.tree));
+            return Ok(top.or(found).map(|f| Found { size: None, ..f }));
         }
         Ok(found.map(|f| if tree.truncated { Found { size: None, ..f } } else { f }))
     }
@@ -315,31 +321,51 @@ fn body(answer: Answer, limit: u64) -> Result<Option<Vec<u8>>> {
     }
 }
 
-/// Projet le plus proche de la racine, son poids et ses images.
-fn find(tree: &[Entry]) -> Option<Found> {
+/// Projet le plus proche de la racine, son poids et ses images ; à défaut, le dépôt entier, sans moteur.
+fn find(repository: &str, tree: &[Entry]) -> Option<Found> {
     let files = || tree.iter().filter(|e| e.kind == "blob");
     // Les sources du moteur contiennent des modèles de projets.
     if files().any(|e| e.path.to_lowercase().ends_with("engine/build/build.version")) {
         return None;
     }
     let depth = |e: &&Entry| (e.path.matches('/').count(), e.path.clone());
-    let kept = |e: &&Entry| {
-        let dir = e.path.rsplit_once('/').map_or("", |(dir, _)| dir);
-        e.path.to_lowercase().ends_with(".uproject") && !dir.split('/').any(|part| is_ignored(part.as_ref()))
+    let seen = |dir: &str| !dir.split('/').any(|part| is_passed_over(part.as_ref()));
+    let split = |e: &Entry| e.path.rsplit_once('/').map(|(dir, name)| (dir.to_owned(), name.to_owned())).unwrap_or_else(|| (String::new(), e.path.clone()));
+    let settings = |e: &&Entry| {
+        let (dir, name) = split(e);
+        name == "ProjectVersion.txt" && seen(&dir) && Path::new(&dir).file_name().is_some_and(|n| n == "ProjectSettings")
     };
-    let file = &files().filter(kept).min_by_key(depth)?.path;
-    let project = Project { name: String::new(), file: file.into(), engine_association: None, problem: None };
+    let unreal = files().filter(|e| e.path.to_lowercase().ends_with(".uproject") && seen(&split(e).0)).min_by_key(depth);
+    let unity = files().filter(settings).min_by_key(depth);
+    // Une liste coupée ne donne que les noms de la racine.
+    let unity = unity.map(|e| split(e).0).or_else(|| tree.iter().any(|e| e.kind == "tree" && e.path == "ProjectSettings").then(|| "ProjectSettings".to_owned()));
+    let (kind, file) = match (unreal, unity) {
+        (Some(e), _) => (projects::Kind::Unreal, e.path.clone()),
+        (None, Some(dir)) => (projects::Kind::Unity, dir),
+        (None, None) if tree.is_empty() => return None,
+        (None, None) => (projects::Kind::Plain, String::new()),
+    };
     // Unreal ne regarde pas les majuscules.
     let by_path: BTreeMap<String, &str> = files().filter(|e| e.size <= MAX_IMAGE).map(|e| (e.path.to_lowercase(), e.sha.as_str())).collect();
-    let pictures = metadata::thumbnails(&project, None).into_iter().filter_map(|p| {
-        let sha = by_path.get(&p.to_string_lossy().replace('\\', "/").to_lowercase())?;
+    let sha = |path: &str| {
+        let sha = by_path.get(&path.to_lowercase())?;
         // Il sert de nom de fichier.
         (sha.len() >= 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())).then(|| (*sha).to_owned())
-    });
+    };
+    if kind != projects::Kind::Unreal {
+        let name = repository.rsplit('/').next().unwrap_or_default();
+        let logos = if kind == projects::Kind::Plain { projects::logo::among(name, files().map(|e| e.path.as_str())) } else { Vec::new() };
+        let heavy = |e: &Entry| Path::new(&e.path).extension().and_then(|x| x.to_str()).is_some_and(|x| BINARIES.contains(&x.to_lowercase().as_str()));
+        // Une image de cette taille n'est qu'une référence de Git LFS.
+        let apart = files().any(|e| heavy(e) && (120..140).contains(&e.size));
+        return Some(Found { kind, file, size: (!apart).then(|| files().map(|e| e.size).sum()), pictures: logos.into_iter().filter_map(sha).collect() });
+    }
+    let project = Project { name: String::new(), file: file.clone().into(), engine_association: None, problem: None };
+    let pictures = metadata::thumbnails(&project, None).into_iter().filter_map(|p| sha(&p.to_string_lossy().replace('\\', "/")));
     let asset = |e: &Entry| [".uasset", ".umap"].iter().any(|end| e.path.to_lowercase().ends_with(end));
     // Un contenu Unreal si petit n'est qu'une référence de Git LFS.
     let apart = files().any(|e| asset(e) && (1..200).contains(&e.size));
-    Some(Found { file: file.clone(), size: (!apart).then(|| files().map(|e| e.size).sum()), pictures: pictures.collect() })
+    Some(Found { kind, file, size: (!apart).then(|| files().map(|e| e.size).sum()), pictures: pictures.collect() })
 }
 
 /// Empreinte et poids du vrai fichier, si celui-ci n'en est que la référence.
@@ -379,24 +405,33 @@ mod tests {
 
     #[test]
     fn projet_trouve_dans_un_depot() {
-        let found = find(&tree(&[
-            ("Jeu/Plugins/Outil/Exemple.uproject", 9),
-            ("Jeu/Intermediate/A.uproject", 9),
-            ("Jeu/Jeu.uproject", 100),
-            ("Jeu/Jeu.png", 5000),
-            ("Jeu/content/splash/Splash.bmp", 6000),
-            ("Lisez-moi.md", 1),
-        ]))
+        let found = find(
+            "moi/Depot",
+            &tree(&[
+                ("Jeu/Plugins/Outil/Exemple.uproject", 9),
+                ("Jeu/Intermediate/A.uproject", 9),
+                ("Jeu/Jeu.uproject", 100),
+                ("Jeu/Jeu.png", 5000),
+                ("Jeu/content/splash/Splash.bmp", 6000),
+                ("Lisez-moi.md", 1),
+            ]),
+        )
         .unwrap();
         assert_eq!(found.file, "Jeu/Jeu.uproject");
         // L'écran de lancement d'abord, malgré ses minuscules.
         assert_eq!(found.pictures, [format!("{:040x}", 4), format!("{:040x}", 3)]);
         assert_eq!(found.size, Some(11_119));
-        assert_eq!(find(&tree(&[("A.uproject", 9), ("Content/Carte.umap", 131)])).unwrap().size, None, "gros fichiers à part");
-        let bare = find(&tree(&[("A.uproject", 9), ("Content/SM_Tour.uasset", 5000), ("Docs/Screenshot.png", 50_000)])).unwrap();
+        assert_eq!(find("moi/Depot", &tree(&[("A.uproject", 9), ("Content/Carte.umap", 131)])).unwrap().size, None, "gros fichiers à part");
+        let bare = find("moi/Depot", &tree(&[("A.uproject", 9), ("Content/SM_Tour.uasset", 5000), ("Docs/Screenshot.png", 50_000)])).unwrap();
         assert!(bare.pictures.is_empty(), "ni une image quelconque, ni un objet");
-        assert!(find(&tree(&[("Cargo.toml", 9), ("src/main.rs", 9)])).is_none());
-        assert!(find(&tree(&[("Templates/T/T.uproject", 9), ("Engine/Build/Build.version", 9)])).is_none(), "le moteur");
+        let plain = find("moi/Depot", &tree(&[("Cargo.toml", 9), ("src/main.rs", 9), ("tests/fixtures/Faux/Faux.uproject", 9)])).unwrap();
+        assert_eq!((plain.kind, plain.file.as_str(), plain.size), (projects::Kind::Plain, "", Some(27)), "un faux projet de test ne compte pas");
+        let app = find("moi/Depot", &tree(&[("Cargo.toml", 9), ("assets/fond.png", 9), ("assets/depot.png", 9), ("assets/logo.png", 9)])).unwrap();
+        assert_eq!(app.pictures, [format!("{:040x}", 3), format!("{:040x}", 2)], "son logo, pas une image quelconque");
+        let unity = find("moi/Depot", &tree(&[("Jeu/ProjectSettings/ProjectVersion.txt", 9), ("Jeu/Assets/Fond.png", 131), ("Lisez-moi.md", 9)])).unwrap();
+        assert_eq!((unity.kind, unity.file.as_str(), unity.size), (projects::Kind::Unity, "Jeu/ProjectSettings", None));
+        assert!(find("moi/Depot", &[]).is_none(), "vide");
+        assert!(find("moi/Depot", &tree(&[("Templates/T/T.uproject", 9), ("Engine/Build/Build.version", 9)])).is_none(), "le moteur");
     }
 
     #[test]

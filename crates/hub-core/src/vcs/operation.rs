@@ -32,7 +32,7 @@ pub enum Kind {
     Changed,
     /// Fichiers changés ici et sur le serveur.
     Conflict,
-    /// Unreal est ouvert sur ce projet.
+    /// Le projet est ouvert dans son éditeur.
     InUse,
     /// Nom ou e-mail manquant pour signer une version.
     Signature,
@@ -68,7 +68,7 @@ impl Failure {
             Kind::Quota => "L'espace réservé aux gros fichiers est épuisé sur le serveur. Augmente-le ou libère de la place.",
             Kind::Changed => "Le projet a changé entre-temps. Vérifie la liste, puis recommence.",
             Kind::Conflict => "Des fichiers ont changé ici et sur le serveur. Récupère d'abord : rien n'a été remplacé.",
-            Kind::InUse => "Unreal est ouvert sur ce projet. Ferme-le, puis réessaie.",
+            Kind::InUse => "Ce projet est ouvert dans son éditeur. Ferme-le, puis réessaie.",
             Kind::Signature => "Ton nom ou ton e-mail manque pour signer les versions. Remplis-les dans le Compte.",
             Kind::Taken => "Ce fichier est réservé par quelqu'un d'autre.",
             Kind::Outdated => "Le serveur a une version plus récente. Récupère d'abord.",

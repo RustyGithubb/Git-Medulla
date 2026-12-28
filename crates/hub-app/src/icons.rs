@@ -173,8 +173,6 @@ pub const BOOKMARK: Icon = Lines(&[&[(4.0, 2.0), (12.0, 2.0), (12.0, 14.0), (8.0
 pub const UNFOLD: Icon = Lines(&[&[(3.5, 6.0), (8.0, 10.5), (12.5, 6.0)]]);
 /// Trois petits points : le menu.
 pub const MORE: Icon = Lines(&[&[(3.0, 7.4), (3.0, 8.6)], &[(8.0, 7.4), (8.0, 8.6)], &[(13.0, 7.4), (13.0, 8.6)]]);
-/// Maison : l'accueil.
-pub const HOME: Icon = Lines(&[&[(2.0, 7.5), (8.0, 2.0), (14.0, 7.5)], &[(3.5, 6.2), (3.5, 14.0), (6.5, 14.0), (6.5, 9.5), (9.5, 9.5), (9.5, 14.0), (12.5, 14.0), (12.5, 6.2)]]);
 pub const SEARCH: Icon = Lens;
 pub const PLAY: Icon = Lines(&[&[(5.0, 3.0), (13.0, 8.0), (5.0, 13.0), (5.0, 3.0)]]);
 

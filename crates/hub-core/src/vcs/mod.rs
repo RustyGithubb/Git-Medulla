@@ -31,6 +31,7 @@ pub use receive::{Accepted, Change, ChangeKind, Choice, Conflict, Place as Recei
 pub use reservations::{Reservation, Reservations, known as known_reservations, release, reservations, reserve};
 pub use send::{HEAVY, Order, Outgoing, Ready, Sent, changes, send};
 pub use server::check;
+pub(crate) use setup::BINARIES;
 pub use setup::{Addition, Check, Prepared as SetUp, Setup, for_team, inspect, setup};
 
 /// Début du nom des dossiers provisoires du Hub.

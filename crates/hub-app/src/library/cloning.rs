@@ -8,6 +8,7 @@ use std::time::Instant;
 use eframe::egui::{self, Rect, RichText, Sense, Stroke, StrokeKind, pos2, vec2};
 use hub_core::accounts::Accounts;
 use hub_core::github::{self, Repository};
+use hub_core::projects::Kind as ProjectKind;
 use hub_core::vcs::{self, Address, Failure, Operation, Progress, Step};
 
 use super::project::since;
@@ -374,6 +375,7 @@ impl Library {
             Stage::Done { dir, .. } => self.rows.iter().position(|r| r.project.file.starts_with(dir)),
             _ => None,
         };
+        let arrived = row.map(|i| (self.rows[i].project.kind(), self.unopenable(i).is_none()));
         let scanning = self.scanning.is_some();
         panel.show(ctx, large_area, |ui, bottom, opening| {
             if widgets::panel_head(ui, "", t!("Cloner", "Clone"), &icons::CLOSE, t!("Fermer (Échap)", "Close (Esc)")) {
@@ -406,7 +408,7 @@ impl Library {
             ui.separator();
             ui.add_space(theme::GAP_INSET);
             ui.spacing_mut().item_spacing.y = theme::GAP;
-            if let Some(a) = foot(ui, c, row.is_some_and(|i| self.rows[i].engine.is_ok())) {
+            if let Some(a) = foot(ui, c, arrived) {
                 action = Some(a);
             }
         });
@@ -653,7 +655,7 @@ fn trust(ui: &mut egui::Ui) {
         ui,
         &icons::WARNING,
         theme::ACCENT(),
-        t!("Un projet peut contenir du code et des plugins qu'Unreal exécute", "A project can contain code and plugins that Unreal runs"),
+        t!("Un projet peut contenir du code qui s'exécute à l'ouverture", "A project can contain code that runs when it opens"),
         t!("Ne télécharge et n'ouvre que des projets de personnes en qui tu as confiance.", "Only download and open projects from people you trust."),
         |_| {},
     );
@@ -796,13 +798,14 @@ fn finished(ui: &mut egui::Ui, dir: &Path, found: bool, scanning: bool) {
                 ui.label(t!("Ajout à la bibliothèque…", "Adding to the library…"));
             });
         } else {
-            ui.label(t!("Aucun projet Unreal trouvé dans ce dépôt.", "No Unreal project found in this repository."));
+            ui.label(t!("Aucun projet trouvé dans ce dépôt.", "No project found in this repository."));
         }
     }
     trust(ui);
 }
 
-fn foot(ui: &mut egui::Ui, c: &mut Cloning, openable: bool) -> Option<Do> {
+/// `arrived` : le projet est dans la bibliothèque ; sa sorte, et s'il peut s'ouvrir.
+fn foot(ui: &mut egui::Ui, c: &mut Cloning, arrived: Option<(ProjectKind, bool)>) -> Option<Do> {
     let source = c.address().is_ok();
     let target = c.target().is_ok();
     let mut action = None;
@@ -839,10 +842,15 @@ fn foot(ui: &mut egui::Ui, c: &mut Cloning, openable: bool) -> Option<Do> {
                 ""
             }
             Stage::Done { .. } => {
-                if widgets::primary(ui, t!("Voir le projet", "See the project"), openable).clicked() {
+                if widgets::primary(ui, t!("Voir le projet", "See the project"), arrived.is_some()).clicked() {
                     action = Some(Do::Show);
                 }
-                if ui.add_enabled(openable, egui::Button::new(t!("Ouvrir dans Unreal", "Open in Unreal"))).clicked() {
+                let label = match arrived {
+                    Some((ProjectKind::Plain, _)) => t!("Ouvrir le dossier", "Open the folder").to_owned(),
+                    Some((kind, _)) => t!(format!("Ouvrir dans {}", kind.editor()), format!("Open in {}", kind.editor())),
+                    None => t!("Ouvrir", "Open").to_owned(),
+                };
+                if ui.add_enabled(arrived.is_some_and(|a| a.1), egui::Button::new(label)).clicked() {
                     action = Some(Do::Open);
                 }
                 ""
@@ -904,7 +912,7 @@ mod tests {
             let show = |c: &mut Cloning, signed_in| {
                 texts(size, |ui| {
                     form(ui, c, signed_in);
-                    foot(ui, c, true);
+                    foot(ui, c, Some((ProjectKind::Unreal, true)));
                 })
             };
             let has = |text: String, words: &[&str]| words.iter().for_each(|w| assert!(text.contains(w), "« {w} » absent de :\n{text}"));
@@ -914,14 +922,14 @@ mod tests {
             (taken.chosen, taken.name) = (Some("https://github.com/sacha-exemple/signal-9.git".into()), "signal-9".into());
             has(show(&mut taken, (true, false)), &["Ce dossier existe déjà", "Choisis un dossier libre."]);
             let mut free = Cloning { source: Source::Paste, address: "https://exemple.fr/a/b.git".into(), name: "b".into(), ..cloning(dir.path()) };
-            has(show(&mut free, (false, false)), &["Le projet sera dans", "qu'Unreal exécute"]);
+            has(show(&mut free, (false, false)), &["Le projet sera dans", "s'exécute à l'ouverture"]);
             free.address = "file:///tmp/x".into();
             has(show(&mut free, (false, false)), &["Seules les adresses HTTPS et SSH"]);
             has(texts(size, |ui| _ = running(ui, half, old, false)), &["Gros fichiers : 768 Mo sur environ 1,9 Go", "40 %", "Environ 3 min restantes", "Étape 2 sur 3"]);
             has(texts(size, |ui| _ = running(ui, half, old, true)), &["Annulation et nettoyage"]);
             has(texts(size, |ui| _ = stopped(ui, &failure(vcs::Kind::Cancelled))), &["Clonage annulé"]);
             has(texts(size, |ui| _ = stopped(ui, &failure(vcs::Kind::MissingLfs))), &["Git LFS est absent"]);
-            has(texts(size, |ui| finished(ui, dir.path(), false, false)), &["Aucun projet Unreal trouvé"]);
+            has(texts(size, |ui| finished(ui, dir.path(), false, false)), &["Aucun projet trouvé"]);
         }
     }
 

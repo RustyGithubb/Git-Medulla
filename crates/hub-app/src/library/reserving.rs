@@ -248,7 +248,7 @@ impl Library {
     pub fn show_reserving(&mut self, ctx: &egui::Context) {
         let file = self.reserving.file.clone();
         let mut panel = std::mem::replace(&mut self.reserving.panel, Panel::new("reservations"));
-        let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let name = hub_core::projects::name(&file);
         // Un autre échange tient le projet.
         let held = self.receiving.busy(&file) || self.sending.busy(&file) || self.configuring.busy(&file) || self.branching.busy(&file) || self.plugging.busy(&file);
         let mut action = None;

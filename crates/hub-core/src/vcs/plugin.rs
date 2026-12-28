@@ -267,7 +267,7 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&build, std::fs::Permissions::from_mode(0o755)).unwrap();
         let place = Place { project, backups: dir.path().join("donnees/copies"), signature: Default::default(), in_use: |_| false };
-        (dir, place, Engine { dir: engine, version: Version { major: 5, minor: 7, patch: 4 } })
+        (dir, place, Engine { kind: crate::projects::Kind::Unreal, dir: engine, version: Version { major: 5, minor: 7, patch: 4, release: None } })
     }
 
     const GOOD: &str = r#"mkdir -p "$d/Binaries/Linux" "$d/Intermediate"; echo x > "$d/Intermediate/x.o"; echo so > "$d/Binaries/Linux/libUnrealEditor-GitMedulla.so"; echo '{"BuildId":"42"}' > "$d/Binaries/Linux/UnrealEditor.modules""#;
@@ -370,7 +370,7 @@ mod tests {
     #[ignore = "demande Unreal, dure une minute"]
     fn vrai_moteur() {
         let (_dir, place, _) = bench("");
-        let engine = crate::projects::engines::at(Path::new(&std::env::var_os("UEHUB_MOTEUR").unwrap())).unwrap();
+        let engine = crate::projects::engines::at(crate::projects::Kind::Unreal, Path::new(&std::env::var_os("UEHUB_MOTEUR").unwrap())).unwrap();
         go(&place, &engine).unwrap();
         assert_eq!(plugin(&place.project, &engine), Plugin::Current);
     }

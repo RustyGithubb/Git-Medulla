@@ -1,4 +1,4 @@
-//! Réglages propres à la machine. Rien n'est écrit dans les projets Unreal.
+//! Réglages propres à la machine. Rien n'est écrit dans les projets.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -33,6 +33,8 @@ pub struct Config {
     pub latest_hidden: BTreeSet<PathBuf>,
     /// Cette rangée est repliée.
     pub latest_folded: bool,
+    /// Montrer l'onglet des projets Unity.
+    pub unity: bool,
     /// Montrer les projets du compte GitHub absents de cette machine.
     pub online: bool,
     /// Moteurs choisis à la main : `EngineAssociation` → dossier du moteur.
@@ -43,7 +45,7 @@ pub struct Config {
     pub other_engines: BTreeMap<PathBuf, OtherEngine>,
     /// Dernier lancement de chaque projet : chemin du `.uproject` → secondes depuis 1970.
     pub launches: BTreeMap<PathBuf, u64>,
-    /// Dernier projet ouvert dans Unreal : son image colore l'accueil.
+    /// Dernier projet ouvert dans son éditeur : son image colore l'accueil.
     pub last_opened: Option<PathBuf>,
     /// « Continuer sans compte » : l'écran de connexion ne revient pas à chaque lancement.
     pub without_account: bool,
@@ -73,6 +75,7 @@ impl Default for Config {
             hidden: BTreeSet::new(),
             latest_hidden: BTreeSet::new(),
             latest_folded: false,
+            unity: true,
             online: true,
             engines: BTreeMap::new(),
             project_engines: BTreeMap::new(),

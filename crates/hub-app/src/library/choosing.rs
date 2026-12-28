@@ -110,7 +110,7 @@ impl Library {
                 let project = &self.rows[i].project;
                 let image = self.infos.get(&project.file).and_then(|i| i.thumbnail.as_ref());
                 let shown = on(self, i);
-                if ui.push_id(&project.file, |ui| switch(ui, &project.name, image, shown)).inner {
+                if ui.push_id(&project.file, |ui| switch(ui, &project.name, image, project.kind(), shown)).inner {
                     asked = Some((vec![i], !shown));
                 }
             }
@@ -137,7 +137,7 @@ fn unavailable(ui: &mut egui::Ui, label: &str, why: &str) {
 }
 
 /// Un projet et son interrupteur ; vrai au clic, n'importe où sur la ligne.
-fn switch(ui: &mut egui::Ui, name: &str, image: Option<&egui::TextureHandle>, on: bool) -> bool {
+fn switch(ui: &mut egui::Ui, name: &str, image: Option<&egui::TextureHandle>, kind: hub_core::projects::Kind, on: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), theme::ROW_TALL), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, on, name));
     let t = ui.ctx().animate_bool_responsive(resp.id, on);
@@ -147,7 +147,7 @@ fn switch(ui: &mut egui::Ui, name: &str, image: Option<&egui::TextureHandle>, on
         p.rect(rect, theme::RADIUS, theme::SURFACE_HI(), Stroke::new(1.0, border), StrokeKind::Inside);
         let height = rect.height() - 2.0 * theme::GAP;
         let cover = Rect::from_min_size(rect.min + vec2(theme::GAP, theme::GAP), vec2(height / theme::GOLDEN, height));
-        picture(p, cover, theme::RADIUS.into(), image);
+        picture(p, cover, theme::RADIUS.into(), image, kind);
         let x = cover.right() + theme::GAP_INSET;
         // Place de l'interrupteur, à droite.
         let mut job = egui::text::LayoutJob::simple_singleline(name.to_owned(), FontId::proportional(theme::BODY), theme::TEXT());

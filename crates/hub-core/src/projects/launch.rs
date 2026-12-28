@@ -1,10 +1,10 @@
-//! Ouverture d'un projet dans Unreal, ou de son dossier. Sans shell, arguments séparés.
+//! Ouverture d'un projet dans Unreal ou Unity, ou de son dossier. Sans shell, arguments séparés.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
-use super::Project;
 use super::engines::Engine;
+use super::{Kind, Project, unity};
 use crate::{Error, Result, documents};
 
 #[derive(Clone, Copy)]
@@ -18,6 +18,9 @@ enum System {
 const CURRENT: System = if cfg!(windows) { System::Windows } else { System::Linux };
 
 fn editor(engine: &Engine, system: System) -> PathBuf {
+    if engine.kind == Kind::Unity {
+        return unity::program(&engine.dir);
+    }
     let bin = engine.dir.join("Engine").join("Binaries");
     match system {
         System::Linux => bin.join("Linux").join("UnrealEditor"),
@@ -27,20 +30,27 @@ fn editor(engine: &Engine, system: System) -> PathBuf {
 
 fn editor_command(engine: &Engine, project: &Project, system: System) -> Command {
     let mut command = Command::new(editor(engine, system));
-    command.arg(&project.file);
+    match project.kind() {
+        Kind::Unity => _ = command.arg("-projectPath").arg(project.file.parent().unwrap_or(&project.file)),
+        _ => _ = command.arg(&project.file),
+    }
     command
 }
 
 /// Ouvre le projet dans l'éditeur, qui continue si le Hub se ferme.
 pub fn open_project(engine: &Engine, project: &Project) -> Result<Child> {
-    if !project.file.is_file() {
+    let there = if project.kind() == Kind::Unity { project.file.is_dir() } else { project.file.is_file() };
+    if !there {
         return Err(Error::new("Ce projet n'est plus à cet endroit. Relance la recherche.", format!("{} : fichier absent", project.file.display())));
     }
     let program = editor(engine, CURRENT);
     if !program.is_file() {
-        return Err(Error::new("Ce moteur Unreal est incomplet. Réinstalle-le, ou choisis un autre dossier dans les réglages.", format!("{} : fichier absent", program.display())));
+        return Err(Error::new(
+            format!("Ce moteur {} est incomplet. Réinstalle-le, ou choisis un autre dossier dans les réglages.", engine.kind.editor()),
+            format!("{} : fichier absent", program.display()),
+        ));
     }
-    spawn(editor_command(engine, project, CURRENT), "Unreal n'a pas pu démarrer. Vérifie l'installation du moteur.")
+    spawn(editor_command(engine, project, CURRENT), &format!("{} n'a pas pu démarrer. Vérifie l'installation du moteur.", engine.kind.editor()))
 }
 
 /// Ouvre un dossier dans l'explorateur de fichiers du système.
@@ -96,7 +106,7 @@ mod tests {
     use crate::projects::engines::Version;
 
     fn engine(dir: &Path) -> Engine {
-        Engine { dir: dir.into(), version: Version { major: 5, minor: 7, patch: 4 } }
+        Engine { kind: Kind::Unreal, dir: dir.into(), version: Version { major: 5, minor: 7, patch: 4, release: None } }
     }
 
     fn project(file: PathBuf) -> Project {
@@ -111,6 +121,16 @@ mod tests {
             assert_eq!(Path::new(c.get_program()), engine.dir.join(tail));
             assert_eq!(c.get_args().collect::<Vec<_>>(), [project.file.as_os_str()], "un seul argument, intact");
         }
+    }
+
+    #[test]
+    fn unity_recoit_le_dossier_du_projet() {
+        let tmp = tempfile::tempdir().unwrap();
+        let engine = unity::check("", &unity::tests::editor(tmp.path(), "2022.3.10f1")).unwrap();
+        let project = Project { name: "Été".into(), file: "/Été 2026/Mon jeu/ProjectSettings".into(), engine_association: None, problem: None };
+        let c = editor_command(&engine, &project, CURRENT);
+        assert_eq!(Path::new(c.get_program()), unity::program(&engine.dir));
+        assert_eq!(c.get_args().collect::<Vec<_>>(), ["-projectPath", "/Été 2026/Mon jeu"]);
     }
 
     #[test]

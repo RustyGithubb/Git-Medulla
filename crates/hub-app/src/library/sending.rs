@@ -246,7 +246,7 @@ impl Library {
         let mut panel = std::mem::replace(&mut self.sending.panel, Panel::new("envoyer"));
         let opened = self.opening.iter().any(|(f, _)| *f == file);
         let signed = self.config.signature.is_complete();
-        let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let name = hub_core::projects::name(&file);
         let mut action = None;
         let booked = self.booked(&file);
         let s = &mut self.sending;
@@ -328,7 +328,7 @@ fn missing(r: &Ready, message: &str, left_out: &HashSet<PathBuf>, signed: bool, 
     } else if first_get(r) {
         Some(t!("Récupère d'abord les nouveautés.", "Get the new versions first."))
     } else if r.plan.is_some() && (r.in_use || opened) {
-        Some(t!("Ferme Unreal pour envoyer.", "Close Unreal to send."))
+        Some(t!("Ferme l'éditeur pour envoyer.", "Close the editor to send."))
     } else if !some && r.state.unsent == 0 {
         Some(t!("Coche au moins un fichier.", "Check at least one file."))
     } else if some && !signed {
@@ -556,7 +556,7 @@ fn choices(ui: &mut egui::Ui, r: &Ready, message: &mut String, taken: &[Reservat
         };
         let in_use = r.in_use || opened;
         let text = if in_use {
-            t!("Elles doivent être récupérées avant l'envoi : ferme Unreal, puis réessaie.", "They must be received before sending: close Unreal, then try again.")
+            t!("Elles doivent être récupérées avant l'envoi : ferme l'éditeur, puis réessaie.", "They must be received before sending: close the editor, then try again.")
         } else {
             t!("Elles seront récupérées avant l'envoi.", "They will be received before sending.")
         };
@@ -659,7 +659,7 @@ fn failed(ui: &mut egui::Ui, f: &Failure, action: &mut Option<Do>) {
         Kind::Signature => t!("Nom ou e-mail manquant", "Name or email missing"),
         Kind::Changed => t!("Le projet a changé entre-temps", "The project changed meanwhile"),
         Kind::Conflict => t!("À récupérer d'abord", "Get these first"),
-        Kind::InUse => t!("Unreal est ouvert sur ce projet, ferme-le", "Unreal is open on this project, close it"),
+        Kind::InUse => t!("Ce projet est ouvert dans son éditeur, ferme-le", "This project is open in its editor, close it"),
         _ => t!("Envoi impossible", "Could not send"),
     };
     widgets::banner(ui, &icons::WARNING, theme::DANGER(), title, &f.error.message, |ui| {
@@ -759,7 +759,7 @@ mod tests {
             ("pret", is(ready()), "Lumière du phare", true, vec!["3 sur 3 cochés", "BP_Phare.uasset", "Modifié · 48 Mo", "Message de la version", "Envoyer 3 fichiers"]),
             ("sans-message", is(ready()), "", true, vec!["Écris un message pour envoyer."]),
             ("nouveautes", is(Ready { plan: news(false), ..ready() }), "a", true, vec!["2 versions sur le serveur", "Elles seront récupérées avant l'envoi."]),
-            ("unreal", is(Ready { plan: news(false), in_use: true, ..ready() }), "a", true, vec!["ferme Unreal", "Ferme Unreal pour envoyer."]),
+            ("unreal", is(Ready { plan: news(false), in_use: true, ..ready() }), "a", true, vec!["ferme l'éditeur", "Ferme l'éditeur pour envoyer."]),
             ("departager", is(Ready { plan: news(true), ..ready() }), "a", true, vec!["À récupérer d'abord", "Récupère d'abord les nouveautés."]),
             ("lourd", is(heavy), "a", true, vec!["1 fichier trop lourd sans Git LFS", "Les décocher", "Hors LFS"]),
             ("signature", is(ready()), "a", false, vec!["Nom ou e-mail manquant", "Ouvrir le Compte"]),

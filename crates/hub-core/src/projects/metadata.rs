@@ -3,23 +3,29 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use super::Project;
-use super::scan::is_ignored;
+use super::scan::is_recreated;
+use super::{Kind, Project, logo, unity};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Metadata {
     /// Taille de tout le dossier du projet, en octets.
     pub size: u64,
-    /// Dernière modification d'un fichier du projet, hors dossiers recréés par Unreal et `.git`.
+    /// Dernière modification d'un fichier du projet, hors dossiers recréés par les outils et `.git`.
     pub modified: Option<SystemTime>,
     /// Une partie du dossier n'a pas pu être lue : la vraie taille est plus grande.
     pub partial: bool,
 }
 
 /// Images possibles, la meilleure d'abord : l'écran de lancement du projet, son image, la capture faite
-/// par l'éditeur, puis l'écran de lancement du moteur, le même pour tous.
+/// par l'éditeur, puis l'écran de lancement du moteur, le même pour tous. Unity : son écran de lancement seulement.
+/// Sans moteur : le logo de l'app.
 pub fn thumbnails(project: &Project, engine: Option<&Path>) -> Vec<PathBuf> {
     let dir = project.file.parent().unwrap_or(Path::new(""));
+    match project.kind() {
+        Kind::Unreal => {}
+        Kind::Unity => return unity::splash(dir),
+        Kind::Plain => return logo::find(&project.name, dir),
+    }
     let splash = |place: PathBuf, name: &str| ["png", "jpg", "bmp"].map(|e| place.join("Content").join("Splash").join(format!("{name}.{e}")));
     // `EdSplash` : celui de l'éditeur ; `Splash` : celui du jeu.
     let mut all = [splash(dir.to_path_buf(), "EdSplash"), splash(dir.to_path_buf(), "Splash")].concat();
@@ -31,6 +37,7 @@ pub fn thumbnails(project: &Project, engine: Option<&Path>) -> Vec<PathBuf> {
 /// Mesure le dossier d'un projet, sans suivre les liens. `None` : arrêté par `cancelled`.
 pub fn measure(project: &Project, cancelled: impl Fn() -> bool) -> Option<Metadata> {
     let mut out = Metadata::default();
+    let kind = project.kind();
     // Dossier, et faut-il compter la date de ses fichiers.
     let mut todo = vec![(project.file.parent()?.to_path_buf(), true)];
     while let Some((dir, dated)) = todo.pop() {
@@ -48,7 +55,7 @@ pub fn measure(project: &Project, cancelled: impl Fn() -> bool) -> Option<Metada
                 continue;
             };
             if meta.is_dir() {
-                todo.push((entry.path(), dated && !is_ignored(&entry.file_name())));
+                todo.push((entry.path(), dated && !is_recreated(kind, &entry.file_name())));
             } else if meta.is_file() {
                 out.size += meta.len();
                 if dated {

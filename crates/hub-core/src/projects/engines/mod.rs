@@ -1,4 +1,4 @@
-//! Moteurs Unreal de la machine : détection, choix à la main, et moteur de chaque projet.
+//! Moteurs Unreal et Unity de la machine : détection, choix à la main, et moteur de chaque projet.
 //!
 //! La détection lit les mêmes emplacements que l'éditeur (`DesktopPlatformLinux.cpp` et
 //! `DesktopPlatformWindows.cpp` d'Unreal 5.7.4), sans rien y écrire.
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::{Project, uproject::decode};
+use super::{Kind, Project, unity, uproject::decode};
 use crate::config::{Config, OtherEngine};
 use crate::{Error, Result};
 
@@ -26,20 +26,32 @@ pub struct Version {
     pub minor: u32,
     #[serde(rename = "PatchVersion")]
     pub patch: u32,
+    /// Fin d'une version d'Unity : « f1 ».
+    #[serde(skip)]
+    pub release: Option<(char, u32)>,
 }
 
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
+        self.release.map_or(Ok(()), |(letter, n)| write!(f, "{letter}{n}"))
     }
 }
 
 /// Un moteur présent sur le disque.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Engine {
-    /// Dossier qui contient `Engine`.
+    pub kind: Kind,
+    /// Dossier qui contient `Engine`, ou `Editor` pour Unity.
     pub dir: PathBuf,
     pub version: Version,
+}
+
+impl Engine {
+    /// « Unreal 5.7.4 ».
+    pub fn name(&self) -> String {
+        format!("{} {}", self.kind.editor(), self.version)
+    }
 }
 
 /// Identifiant (« UE_5.7 », ou identifiant d'un moteur compilé soi-même) et dossier.
@@ -49,6 +61,8 @@ type Entry = (String, PathBuf);
 #[derive(Debug, Default)]
 pub struct Detected {
     entries: Vec<Entry>,
+    /// Dossiers des éditeurs Unity.
+    unity: Vec<PathBuf>,
     /// Listes de moteurs qui n'ont pas pu être lues.
     pub warnings: Vec<Error>,
 }
@@ -74,11 +88,15 @@ impl Detected {
 /// Lit les moteurs déclarés sur la machine.
 pub fn detect() -> Detected {
     #[cfg(target_os = "linux")]
-    return linux::detect();
+    let mut out = linux::detect();
     #[cfg(windows)]
-    return windows::detect();
+    let mut out = windows::detect();
     #[cfg(not(any(target_os = "linux", windows)))]
-    return Detected::default();
+    let mut out = Detected::default();
+    let (dirs, problems) = unity::detect();
+    out.unity = dirs;
+    out.warnings.extend(problems);
+    out
 }
 
 /// Le projet ne dit pas quel moteur il lui faut.
@@ -88,14 +106,18 @@ pub fn unspecified(project: &Project) -> bool {
 
 /// Moteur d'un projet, choix faits à la main compris.
 pub fn resolve_project(project: &Project, config: &Config, detected: &Detected) -> Result<Engine> {
+    let kind = project.kind();
+    if kind == Kind::Plain {
+        return Err(Error::new("Ce projet s'ouvre sans moteur.", "dépôt sans moteur"));
+    }
     let association = normalize(project.engine_association.as_deref().unwrap_or_default());
     // Moteur supprimé depuis : celui que le projet demande reprend sa place.
-    if let Some(engine) = config.other_engines.get(&project.file).filter(|o| o.association == association).and_then(|o| check("", &o.dir).ok()) {
+    if let Some(engine) = config.other_engines.get(&project.file).filter(|o| o.association == association).and_then(|o| check(kind, "", &o.dir).ok()) {
         return Ok(engine);
     }
     match config.project_engines.get(&project.file) {
-        Some(dir) if unspecified(project) => check("", dir),
-        _ => resolve(project.engine_association.as_deref(), &config.engines, detected),
+        Some(dir) if unspecified(project) => check(kind, "", dir),
+        _ => resolve(kind, project.engine_association.as_deref(), &config.engines, detected),
     }
 }
 
@@ -103,82 +125,102 @@ pub fn resolve_project(project: &Project, config: &Config, detected: &Detected) 
 /// ont la même `EngineAssociation`. Dossier refusé : les réglages ne changent pas.
 pub fn choose_for(config: &mut Config, project: &Project, dir: &Path) -> Result<Engine> {
     match &project.engine_association {
-        Some(association) if !unspecified(project) => choose(config, association, dir),
+        Some(association) if !unspecified(project) => choose(config, project.kind(), association, dir),
         _ => {
-            let engine = check("", dir)?;
-            config.project_engines.insert(project.file.clone(), dir.to_path_buf());
+            let engine = check(project.kind(), "", dir)?;
+            config.project_engines.insert(project.file.clone(), engine.dir.clone());
             Ok(engine)
         }
     }
 }
 
 /// Version que le projet demande, si elle est écrite et différente de celle de `engine`.
-pub fn differs(project: &Project, engine: &Engine) -> Option<(u32, u32)> {
-    let wanted = wanted_version(&normalize(project.engine_association.as_deref()?))?;
-    (wanted != (engine.version.major, engine.version.minor)).then_some(wanted)
+/// Vrai avec elle si celle de `engine` est plus récente.
+pub fn differs(project: &Project, engine: &Engine) -> Option<(String, bool)> {
+    let id = normalize(project.engine_association.as_deref()?);
+    if project.kind() == Kind::Unity {
+        let order = |v: Version| (v.major, v.minor, v.patch, v.release);
+        let wanted = unity::version(&id)?;
+        return (wanted != engine.version).then(|| (wanted.to_string(), order(engine.version) > order(wanted)));
+    }
+    let (wanted, got) = (wanted_version(&id)?, (engine.version.major, engine.version.minor));
+    (wanted != got).then(|| (format!("{}.{}", wanted.0, wanted.1), got > wanted))
 }
 
 /// Retient ce moteur pour ce projet seul, même d'une autre version que la sienne.
 /// Choisir celui qu'il aurait de toute façon annule un choix précédent.
 pub fn always(config: &mut Config, project: &Project, detected: &Detected, dir: &Path) -> Result<Engine> {
-    let engine = check("", dir)?;
+    let engine = check(project.kind(), "", dir)?;
     if unspecified(project) {
-        config.project_engines.insert(project.file.clone(), dir.to_path_buf());
+        config.project_engines.insert(project.file.clone(), engine.dir.clone());
         return Ok(engine);
     }
     config.other_engines.remove(&project.file);
-    if resolve_project(project, config, detected).is_ok_and(|e| e.dir == dir) {
+    if resolve_project(project, config, detected).is_ok_and(|e| e.dir == engine.dir) {
         return Ok(engine);
     }
     let association = normalize(project.engine_association.as_deref().unwrap_or_default());
-    config.other_engines.insert(project.file.clone(), OtherEngine { association, dir: dir.to_path_buf() });
+    config.other_engines.insert(project.file.clone(), OtherEngine { association, dir: engine.dir.clone() });
     Ok(engine)
 }
 
 /// Moteurs utilisables de la machine, déclarés ou choisis à la main ; les plus récents devant. Lit le disque.
 pub fn installed(config: &Config, detected: &Detected) -> Vec<Engine> {
-    let dirs = detected.entries.iter().map(|e| &e.1).chain(config.engines.values()).chain(config.project_engines.values()).chain(config.other_engines.values().map(|o| &o.dir));
+    let dirs = detected
+        .entries
+        .iter()
+        .map(|e| &e.1)
+        .chain(&detected.unity)
+        .chain(config.engines.values())
+        .chain(config.project_engines.values())
+        .chain(config.other_engines.values().map(|o| &o.dir));
     let mut seen = std::collections::HashSet::new();
-    let mut all: Vec<Engine> = dirs.filter(|d| seen.insert(d.canonicalize().unwrap_or_else(|_| d.to_path_buf()))).filter_map(|d| check("", d).ok()).collect();
+    let mut all: Vec<Engine> = dirs
+        .filter(|d| seen.insert(d.canonicalize().unwrap_or_else(|_| d.to_path_buf())))
+        .filter_map(|d| check(Kind::Unreal, "", d).or_else(|_| check(Kind::Unity, "", d)).ok())
+        .collect();
     all.sort_by_key(|e| std::cmp::Reverse((e.version.major, e.version.minor, e.version.patch)));
     all
 }
 
 /// Moteur d'un dossier, quelle que soit sa version. Rien n'est enregistré.
-pub fn at(dir: &Path) -> Result<Engine> {
-    check("", dir)
+pub fn at(kind: Kind, dir: &Path) -> Result<Engine> {
+    check(kind, "", dir)
 }
 
 /// Trouve le moteur demandé : d'abord celui choisi à la main, puis ceux de la machine.
-fn resolve(association: Option<&str>, manual: &BTreeMap<String, PathBuf>, detected: &Detected) -> Result<Engine> {
+fn resolve(kind: Kind, association: Option<&str>, manual: &BTreeMap<String, PathBuf>, detected: &Detected) -> Result<Engine> {
     let id = normalize(association.unwrap_or_default());
     if id.is_empty() {
-        return Err(Error::new("Ce projet n'indique pas sa version d'Unreal. Choisis celle à utiliser.", "EngineAssociation absente ou vide"));
+        return Err(Error::new(format!("Ce projet n'indique pas sa version d'{}. Choisis celle à utiliser.", kind.editor()), "version absente ou vide"));
     }
-    let declared = detected.entries.iter().filter(|(i, _)| normalize(i) == id).map(|(_, dir)| dir);
+    // Un éditeur Unity porte sa version : `check` écarte les autres.
+    let (epic, unity) = if kind == Kind::Unity { (&[][..], &detected.unity[..]) } else { (&detected.entries[..], &[][..]) };
+    let declared = epic.iter().filter(|(i, _)| normalize(i) == id).map(|(_, dir)| dir).chain(unity);
     let mut tried = Vec::new();
     for dir in manual.get(&id).into_iter().chain(declared) {
-        match check(&id, dir) {
+        match check(kind, &id, dir) {
             Ok(engine) => return Ok(engine),
             Err(e) => tried.push(e.detail),
         }
     }
     let message = match wanted_version(&id) {
+        _ if kind == Kind::Unity => format!("Unity {id} est introuvable. Choisis la version à utiliser."),
         Some((major, minor)) => format!("Unreal {major}.{minor} est introuvable. Choisis la version à utiliser."),
         None => "Le moteur compilé de ce projet est introuvable. Choisis la version à utiliser.".into(),
     };
     if tried.is_empty() {
         tried.push("aucun moteur déclaré pour ce projet".into());
     }
-    Err(Error::new(message, format!("EngineAssociation « {} » : {}", association.unwrap_or_default(), tried.join(" ; "))))
+    Err(Error::new(message, format!("version « {} » : {}", association.unwrap_or_default(), tried.join(" ; "))))
 }
 
 /// Associe un dossier choisi à la main aux projets qui ont cette `EngineAssociation`.
 /// Dossier refusé : les réglages ne changent pas.
-fn choose(config: &mut Config, association: &str, dir: &Path) -> Result<Engine> {
+fn choose(config: &mut Config, kind: Kind, association: &str, dir: &Path) -> Result<Engine> {
     let id = normalize(association);
-    let engine = check(&id, dir)?;
-    config.engines.insert(id, dir.to_path_buf());
+    let engine = check(kind, &id, dir)?;
+    config.engines.insert(id, engine.dir.clone());
     Ok(engine)
 }
 
@@ -195,7 +237,10 @@ fn wanted_version(id: &str) -> Option<(u32, u32)> {
 }
 
 /// Vérifie qu'un dossier contient bien le moteur demandé.
-fn check(id: &str, dir: &Path) -> Result<Engine> {
+fn check(kind: Kind, id: &str, dir: &Path) -> Result<Engine> {
+    if kind == Kind::Unity {
+        return unity::check(id, dir);
+    }
     let file = dir.join("Engine/Build/Build.version");
     let version: Version = std::fs::read(&file)
         .map_err(|e| e.to_string())
@@ -210,7 +255,7 @@ fn check(id: &str, dir: &Path) -> Result<Engine> {
         Some((major, minor)) if (major, minor) != (version.major, version.minor) => {
             Err(Error::new(format!("Ce dossier contient Unreal {version}, mais il faut Unreal {major}.{minor}."), format!("{} : version {version}", dir.display())))
         }
-        _ => Ok(Engine { dir: dir.to_path_buf(), version }),
+        _ => Ok(Engine { kind: Kind::Unreal, dir: dir.to_path_buf(), version }),
     }
 }
 
@@ -227,12 +272,12 @@ mod tests {
     }
 
     fn detected(entries: &[(&str, PathBuf)]) -> Detected {
-        Detected { entries: entries.iter().map(|(i, d)| (i.to_string(), d.clone())).collect(), warnings: Vec::new() }
+        Detected { entries: entries.iter().map(|(i, d)| (i.to_string(), d.clone())).collect(), ..Detected::default() }
     }
 
     #[test]
     fn cle_ue_et_numero_designent_le_meme_moteur() {
-        let e = resolve(Some("5.7"), &BTreeMap::new(), &detected(&[("UE_5.7", engine_574())])).unwrap();
+        let e = resolve(Kind::Unreal, Some("5.7"), &BTreeMap::new(), &detected(&[("UE_5.7", engine_574())])).unwrap();
         assert_eq!(e.dir, engine_574());
         assert_eq!(e.version.to_string(), "5.7.4");
     }
@@ -240,8 +285,8 @@ mod tests {
     #[test]
     fn identifiant_compile_avec_ou_sans_accolades() {
         let d = detected(&[("0a1b2c3d-0000-4000-8000-000000000001", engine_574())]);
-        assert!(resolve(Some("{0A1B2C3D-0000-4000-8000-000000000001}"), &BTreeMap::new(), &d).is_ok());
-        assert!(resolve(Some("{0A1B2C3D-0000-4000-8000-000000000002}"), &BTreeMap::new(), &d).is_err());
+        assert!(resolve(Kind::Unreal, Some("{0A1B2C3D-0000-4000-8000-000000000001}"), &BTreeMap::new(), &d).is_ok());
+        assert!(resolve(Kind::Unreal, Some("{0A1B2C3D-0000-4000-8000-000000000002}"), &BTreeMap::new(), &d).is_err());
     }
 
     #[test]
@@ -250,12 +295,12 @@ mod tests {
         let d = detected(&[("UE_5.7", gone.clone())]);
         let mut config = Config::default();
 
-        let err = resolve(Some("5.7"), &config.engines, &d).unwrap_err();
+        let err = resolve(Kind::Unreal, Some("5.7"), &config.engines, &d).unwrap_err();
         assert!(err.message.contains("Unreal 5.7 est introuvable"));
         assert!(err.detail.contains(&gone.display().to_string()));
 
-        choose(&mut config, "5.7", &engine_574()).unwrap();
-        assert_eq!(resolve(Some("5.7"), &config.engines, &d).unwrap().dir, engine_574());
+        choose(&mut config, Kind::Unreal, "5.7", &engine_574()).unwrap();
+        assert_eq!(resolve(Kind::Unreal, Some("5.7"), &config.engines, &d).unwrap().dir, engine_574());
     }
 
     #[test]
@@ -267,24 +312,24 @@ mod tests {
         std::fs::write(build.join("Build.version"), r#"{ "MajorVersion": 5, "MinorVersion": 7, "PatchVersion": 1 }"#).unwrap();
         let d = detected(&[("UE_5.7", engine_574())]);
         let mut config = Config::default();
-        choose(&mut config, "5.7", other.path()).unwrap();
+        choose(&mut config, Kind::Unreal, "5.7", other.path()).unwrap();
 
-        assert_eq!(resolve(Some("5.7"), &config.engines, &d).unwrap().dir, other.path());
+        assert_eq!(resolve(Kind::Unreal, Some("5.7"), &config.engines, &d).unwrap().dir, other.path());
         std::fs::remove_dir_all(other.path()).unwrap();
-        assert_eq!(resolve(Some("5.7"), &config.engines, &d).unwrap().dir, engine_574());
+        assert_eq!(resolve(Kind::Unreal, Some("5.7"), &config.engines, &d).unwrap().dir, engine_574());
     }
 
     #[test]
     fn mauvais_dossier_refuse_sans_changer_les_reglages() {
         let mut config = Config::default();
-        assert!(choose(&mut config, "5.7", &fixtures()).unwrap_err().message.contains("ne contient pas"));
-        assert!(choose(&mut config, "5.6", &engine_574()).unwrap_err().message.contains("5.7.4"));
+        assert!(choose(&mut config, Kind::Unreal, "5.7", &fixtures()).unwrap_err().message.contains("ne contient pas"));
+        assert!(choose(&mut config, Kind::Unreal, "5.6", &engine_574()).unwrap_err().message.contains("5.7.4"));
         assert_eq!(config, Config::default());
     }
 
     #[test]
     fn projet_sans_association() {
-        assert!(resolve(None, &BTreeMap::new(), &detected(&[("", engine_574())])).unwrap_err().message.contains("n'indique pas"));
+        assert!(resolve(Kind::Unreal, None, &BTreeMap::new(), &detected(&[("", engine_574())])).unwrap_err().message.contains("n'indique pas"));
     }
 
     #[test]
@@ -293,10 +338,10 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("Engine/Build")).unwrap();
         std::fs::copy(engine_574().join("Engine/Build/Build.version"), dir.path().join("Engine/Build/Build.version")).unwrap();
         let mut config = Config::default();
-        assert!(choose(&mut config, "5.7", dir.path()).unwrap_err().message.contains("incomplet"));
+        assert!(choose(&mut config, Kind::Unreal, "5.7", dir.path()).unwrap_err().message.contains("incomplet"));
         // Un reste de moteur désinstallé ne cache pas le bon.
         let d = detected(&[("UE_5.7", dir.path().to_path_buf()), ("UE_5.7", engine_574())]);
-        assert_eq!(resolve(Some("5.7"), &config.engines, &d).unwrap().dir, engine_574());
+        assert_eq!(resolve(Kind::Unreal, Some("5.7"), &config.engines, &d).unwrap().dir, engine_574());
     }
 
     #[test]

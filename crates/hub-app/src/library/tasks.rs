@@ -187,7 +187,7 @@ impl Library {
         let git = matches!(self.servers.get(&file).and_then(|s| s.state.as_ref()), Some(Ok(Some(_))));
         let Some(t) = &mut self.tasks else { return };
         let mut action = None;
-        let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let name = hub_core::projects::name(&file);
         let empty = Vec::new();
         let list = t.list.as_ref().and_then(|l| l.as_ref().ok()).unwrap_or(&empty);
         t.panel.show(ctx, large_area, |ui, bottom, opening| {

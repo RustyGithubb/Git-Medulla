@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, RichText, Sense, StrokeKind, Vec2, pos2, vec2};
 use hub_core::github::{self, Repository};
+use hub_core::projects::Kind as Engine;
 use hub_core::vcs::{self, Addition, Address, Check, Failure, Kind, Operation, SetUp, Setup, Step};
 
 use super::cloning::{detail, gauge, hint};
@@ -115,7 +116,7 @@ impl Configuring {
 
     /// Lignes à ajouter, selon le mode choisi.
     fn additions(&self, check: &Check) -> Vec<Addition> {
-        if self.team { vcs::for_team(&check.additions) } else { check.additions.clone() }
+        if self.team { vcs::for_team(&self.file, &check.additions) } else { check.additions.clone() }
     }
 
     fn address(&self) -> Option<hub_core::Result<Address>> {
@@ -170,7 +171,7 @@ impl Library {
         if c.working().is_none() {
             if c.file != file {
                 (c.accepted, c.team, c.address, c.host, c.created) = (false, false, String::new(), Host::Later, None);
-                c.name = github::repository_name(&file.file_stem().unwrap_or_default().to_string_lossy());
+                c.name = github::repository_name(&hub_core::projects::name(file));
             }
             (c.signed, c.refused) = (signed, None);
             if (c.host == Host::Github && !signed.0) || (c.host == Host::Server && !signed.1) {
@@ -285,7 +286,7 @@ impl Library {
         let mut panel = std::mem::replace(&mut self.configuring.panel, Panel::new("configurer"));
         let signed = self.config.signature.is_complete();
         let under_git = matches!(self.servers.get(&file).and_then(|s| s.state.as_ref()), Some(Ok(Some(_))));
-        let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let name = hub_core::projects::name(&file);
         let mut action = None;
         let c = &mut self.configuring;
         panel.show(ctx, large_area, |ui, bottom, opening| {
@@ -425,7 +426,7 @@ fn form(ui: &mut egui::Ui, c: &mut Configuring, check: &Check, signed: bool) -> 
         section(ui, &icons::DOCUMENT, t!("Ce qui va être créé", "What will be created"));
         for a in &check.additions {
             let text = if a.name == ".gitignore" {
-                t!("Laisse de côté ce qu'Unreal sait recalculer.", "Leaves out what Unreal can rebuild.")
+                t!("Laisse de côté ce que l'éditeur sait recalculer.", "Leaves out what the editor can rebuild.")
             } else {
                 t!("Range les gros fichiers à part, avec Git LFS.", "Stores large files apart, with Git LFS.")
             };
@@ -451,7 +452,7 @@ fn form(ui: &mut egui::Ui, c: &mut Configuring, check: &Check, signed: bool) -> 
     }
     if !check.repo {
         let amount = format!("{} · {}", super::sending::count(check.files), size(check.weight));
-        item(ui, t!("Première version", "First version"), t!("Tous tes fichiers, sauf ceux à recalculer.", "All your files, except those Unreal rebuilds."), &amount);
+        item(ui, t!("Première version", "First version"), t!("Tous tes fichiers, sauf ceux à recalculer.", "All your files, except those the editor rebuilds."), &amount);
     }
 
     if check.additions.iter().any(|a| a.name == ".gitattributes") {
@@ -462,7 +463,11 @@ fn form(ui: &mut egui::Ui, c: &mut Configuring, check: &Check, signed: bool) -> 
             if choice(&mut ui[0], t!("Seul", "Alone"), alone, !c.team) {
                 c.team = false;
             }
-            let team = t!("Les assets Unreal sont réservables : une personne à la fois.", "Unreal assets can be reserved: one person at a time.");
+            let team = if Engine::of(&c.file) == Engine::Unity {
+                t!("Les scènes et les prefabs sont réservables : une personne à la fois.", "Scenes and prefabs can be reserved: one person at a time.")
+            } else {
+                t!("Les assets Unreal sont réservables : une personne à la fois.", "Unreal assets can be reserved: one person at a time.")
+            };
             if choice(&mut ui[count - 1], t!("En équipe", "In a team"), team, c.team) {
                 c.team = true;
             }

@@ -94,7 +94,7 @@ impl Library {
             (None, Some(row)) => Some(jobs::backdrop(ctx, row.pictured())),
             // En ligne : rien tant que son image n'est pas arrivée.
             (None, None) => match self.online_image(&file) {
-                Some(image) => Some(jobs::scene_of(ctx, image)),
+                Some(image) => Some(jobs::scene_of(ctx, image, self.tab)),
                 None => return,
             },
         };

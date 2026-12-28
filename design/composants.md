@@ -23,13 +23,15 @@ Dimensions en points egui. Couleurs et constantes : `tokens.rs`.
 | Destructif | 34 | 8 | contour `DANGER` | étape 2 et suivantes ; rien à l'étape 1 ne supprime de fichier |
 
 ## Bibliothèque en étagères
-Pas de panneau autour de la bibliothèque : étagères directement sur `BG`, le tout défile. **En-tête sur une ligne** : sur-titre + « Projets » 37, filtres en pastilles (icône + nombre), recherche, « Dossiers » (icône + nombre), « Scanner » (icône). En étroit, la recherche se replie en loupe.
+**Trois onglets**, même page : « PROJETS UNREAL ENGINE » (`.uproject`), « PROJETS UNITY » (`ProjectSettings/ProjectVersion.txt`), « PROJETS » (dépôt Git sans moteur). Les dossiers scannés sont communs ; chaque projet va seul dans son onglet. Filtre et recherche repartent de zéro en changeant d'onglet. L'onglet Unity se retire dans les Réglages.
+
+Pas de panneau autour de la bibliothèque : étagères directement sur `BG`, le tout défile. **En-tête** : titre de l'onglet seul sur sa ligne, 37, lettres resserrées de 30 % (−0,03 de la taille), réduit si la fenêtre est trop étroite ; dessous, filtres en pastilles (icône + nombre), recherche, « Dossiers » (icône + nombre), « Scanner » (icône). En étroit, la recherche se replie en loupe.
 
 **Panneau « Dernières versions »** : sans titre, fond ni cadre ; la première carte s'aligne sur les titres et les vignettes. Cartes de 87 de haut (fond `SURFACE` uni, liseré `BORDER`, rayon 8, `TEXT` au survol) : en haut avatar 23, projet 11 gras, provenance et date 11 ; dessous, message 11 sur deux lignes, sur toute la largeur, marge 8 des quatre côtés ; auteur dans la bulle. À droite, quatre boutons de 34 : replier et **⋯** en haut, ‹ › en bas s'il y a de quoi défiler. Entrée : page du projet. Replié (300 ms, départ et arrivée doux ; choix retenu) : une bande de 34 avec l'horloge laiton, qui se déplie d'un clic n'importe où. **⋯** ouvre le choix des projets de la rangée : panneau sur fond flouté, recherche, « Tout afficher » / « Tout retirer », puis une ligne de 55 par projet (image, nom, interrupteur). Aucun projet choisi : la rangée reste, avec « Aucun projet choisi ».
 
 **Autres étagères** : titre 18 Inter Bold avec icône 21 (menu de tri), filet `BORDER`, flèches ‹ › de 34 (désactivées en butée, non montré). « Projets récents » : grand format puis jaquettes, repères Aujourd'hui / Hier / Il y a une semaine / Plus ancien, ordre de dernière ouverture. « Tous les projets » : jaquettes à la ligne, épinglés d'abord. Derrière « Projets récents », l'image du dernier projet ouvert va **du filet de son titre à celui de l'étagère suivante**, sans jamais les dépasser, quelle que soit la fenêtre ; sur les côtés, elle s'arrête à la dernière carte et s'efface sur 21.
 
-**« Sur GitHub »** : dernière étagère, sous « Tous les projets », filtre Tous seulement, soumise à la recherche. Projets Unreal du compte absents de la machine, derniers envoyés d'abord. Mêmes jaquettes, un nuage 13 `TEXT_MUTED` à la place des états, sans bulles ; même soulèvement et même fond au survol. Un projet de même nom sur la machine n'y paraît pas. Sans image dans le dépôt : le logo d'Unreal sur fond noir, comme pour toute vignette sans image. Absente sans compte, sans connexion, ou si « Projets sur GitHub » (Réglages, activé de base) est coupé.
+**« Sur GitHub »** : dernière étagère, sous « Tous les projets », filtre Tous seulement, soumise à la recherche. Projets du compte, de la sorte de l'onglet, absents de la machine, derniers envoyés d'abord. Mêmes jaquettes, un nuage 13 `TEXT_MUTED` à la place des états, sans bulles ; même soulèvement et même fond au survol. Un projet de même nom sur la machine n'y paraît pas. Sans image dans le dépôt : le logo d'Unreal, d'Unity ou de Git sur fond noir, comme pour toute vignette sans image. Projet sans moteur : le logo de l'app s'il y en a un (`logo`, `icon`, nom du projet… dans un dossier d'images, jamais une image quelconque), sur une teinte proche de sa couleur majoritaire ; sa page garde la teinte seule. Absente sans compte, sans connexion, ou si « Projets sur GitHub » (Réglages, activé de base) est coupé.
 
 **Clic droit sur une vignette** : le menu du ⋯, déplié depuis la souris. Il contient « Voir sur GitHub » si le projet y est ; en ligne : « Télécharger », « Voir sur GitHub », taille et date.
 
@@ -44,7 +46,7 @@ Pas de panneau autour de la bibliothèque : étagères directement sur `BG`, le 
 Moteur introuvable : lecture désactivée, mot gardé sur la jaquette, page accessible. Masqué : seulement dans le filtre « Masqués ».
 
 ## Icônes
-SVG dessiné en 16 × 16, affiché à 13 ou 21, trait 1,5, `currentColor`, sans logo de marque. Toute icône seule a une bulle (`on_hover_text`) **et** un nom accessible identique ; tout bouton à icône garde l'anneau de focus.
+SVG dessiné en 16 × 16, affiché à 13 ou 21, trait 1,5, `currentColor`, sans logo de marque, sauf ceux d'Unreal, d'Unity et de Git (onglets, vignettes sans image). Toute icône seule a une bulle (`on_hover_text`) **et** un nom accessible identique ; tout bouton à icône garde l'anneau de focus.
 
 | Icône (forme) | Sens | Bulle / nom |
 |---|---|---|
@@ -59,7 +61,8 @@ SVG dessiné en 16 × 16, affiché à 13 ou 21, trait 1,5, `currentColor`, sans 
 | quatre carrés | filtre | Tous les projets : n |
 | courbe de pouls | filtre | Changements repérés : n |
 | œil barré / œil | filtre / action | Masqués : n / Réafficher |
-| triangle de lecture | action | Ouvrir dans Unreal |
+| triangle de lecture | action | Ouvrir dans Unreal, dans Unity |
+| dossier (grand bouton) | action | Ouvrir le dossier : projet sans moteur, sans choix de version |
 | trois points | action | Autres actions : ouvrir le dossier, masquer |
 | flèche circulaire | action | Scanner les dossiers |
 | dossier | dossiers | Dossiers scannés : n / Ouvrir le dossier |
@@ -199,7 +202,7 @@ Hauteur 21, rayon 13, texte 11, icône 13.
 « Les deux à la fois » = les deux badges côte à côte.
 
 ## Navigation et onglets
-- Barre latérale : pilule de 56, boutons ronds de 40 (repris de WorkTable), sélection pastille `TEXT`. Étape 1 : Bibliothèque en haut, ⚙️ seul dans la pilule du bas.
+- Barre latérale : pilule de 56, boutons ronds de 40 (repris de WorkTable), sélection pastille `TEXT`. Un bouton par onglet, avec le logo d'Unreal, d'Unity ou de Git (blancs, `assets/`) ; la page d'un projet garde son onglet allumé. ⚙️ seul dans la pilule du bas.
 - Page d'un projet : aucun onglet.
 - Retour à la bibliothèque : bouton discret à gauche du titre, et Échap.
 

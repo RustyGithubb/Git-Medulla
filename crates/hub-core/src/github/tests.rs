@@ -461,8 +461,13 @@ fn projets_en_ligne_et_leur_image() {
     signed_in(&f, 9000);
     f.hub.keep(&Account { id: 1, login: "moi".into(), name: None }, None).unwrap();
     let found = online().unwrap();
-    assert_eq!(found.iter().map(|p| (p.name.as_str(), p.repository.name.as_str(), p.size)).collect::<Vec<_>>(), [("Forêt", "Jeu", None), ("Simple", "Simple", Some(305))]);
-    for project in &found {
+    use crate::projects::Kind::{Plain, Unreal};
+    assert_eq!(
+        found.iter().map(|p| (p.kind, p.name.as_str(), p.repository.name.as_str(), p.size)).collect::<Vec<_>>(),
+        [(Unreal, "Forêt", "Jeu", None), (Plain, "Outil", "Outil", Some(300)), (Unreal, "Simple", "Simple", Some(305))]
+    );
+    assert_eq!(f.hub.picture(&found[1]), Ok(None), "sans moteur, sans image");
+    for project in [&found[0], &found[2]] {
         let file = f.hub.picture(project).unwrap().unwrap();
         assert_eq!(std::fs::read(file).unwrap(), IMAGE.as_bytes());
     }

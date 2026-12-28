@@ -163,7 +163,7 @@ fn switch(context: &mut Context, place: &Place, dir: &Path, name: &str, token: T
     }
     context.check()?;
     if (place.in_use)(&place.project) {
-        return Err(Failure::new(Kind::InUse, "Unreal ouvert"));
+        return Err(Failure::new(Kind::InUse, "éditeur ouvert"));
     }
     // Un téléchargement peut durer : le projet a pu changer.
     let again = look(&git, &root, name)?.filter(|w| w.from == way.from && w.to == way.to && w.here == way.here);
@@ -225,7 +225,7 @@ fn go(context: &Context, git: &Git, root: &Path, name: &str, remote: Option<&str
             failure.error.message += " Le projet est resté sur sa branche, comme avant.";
         }
         Err(e) => {
-            failure.error.message += " Le projet est entre deux branches : n'ouvre pas Unreal et clique sur Récupérer, Git Medulla remettra tout en ordre.";
+            failure.error.message += " Le projet est entre deux branches : ne l'ouvre pas et clique sur Récupérer, Git Medulla remettra tout en ordre.";
             failure.error.detail += &format!("\n{}", e.error.detail);
         }
     }

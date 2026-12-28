@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Color32, Id, Popup, Pos2, Rect, RichText, Stroke, Vec2, vec2};
 
+use hub_core::projects::Kind;
+
 use super::Library;
 use super::home::facts;
 use super::online::Entry;
@@ -153,7 +155,10 @@ impl Library {
         ui.spacing_mut().item_spacing.y = theme::GAP_TIGHT;
         let mut asked = None;
         let why = self.unopenable(i);
-        if launch(ui, t!("Ouvrir le projet", "Open the project"), why.as_deref(), focus) {
+        // Sans moteur, l'ouvrir et ouvrir son dossier sont la même chose.
+        let plain = row.project.kind() == Kind::Plain;
+        let folder = t!("Ouvrir le dossier", "Open the folder");
+        if launch(ui, if plain { folder } else { t!("Ouvrir le projet", "Open the project") }, why.as_deref(), focus) {
             asked = Some(Do::Open);
         }
         if focus && why.is_some() {
@@ -168,15 +173,14 @@ impl Library {
         {
             asked = Some(Do::Github(format!("https://github.com/{name}")));
         }
-        let rest = [(&icons::FOLDER, t!("Ouvrir le dossier", "Open the folder"), Do::Folder), (&icons::PIN, pin, Do::Pin), (&icons::EYE_OFF, hide, Do::Hide)];
-        for (icon, label, action) in rest {
+        let rest = [(&icons::FOLDER, folder, Do::Folder), (&icons::PIN, pin, Do::Pin), (&icons::EYE_OFF, hide, Do::Hide)];
+        for (icon, label, action) in rest.into_iter().skip(usize::from(plain)) {
             if widgets::item(ui, icon, label, "") {
                 asked = Some(action);
             }
         }
         ui.add_space(theme::GAP_TIGHT);
-        let problem = row.project.problem.as_ref().or(row.engine.as_ref().err());
-        details(ui, problem, facts(row, self.infos.get(file), self.used(file)));
+        details(ui, row.problem(), facts(row, self.infos.get(file), self.used(file)));
         ui.add_space(theme::GAP_TIGHT);
         asked
     }

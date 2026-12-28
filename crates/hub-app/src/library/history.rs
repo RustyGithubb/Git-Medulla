@@ -219,7 +219,7 @@ impl Library {
         let file = self.browser.file.clone();
         let mut panel = std::mem::replace(&mut self.browser.panel, Panel::new("versions"));
         let checking = self.servers.get(&file).is_some_and(|s| s.checking());
-        let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let name = hub_core::projects::name(&file);
         let mut action = None;
         let b = &mut self.browser;
         panel.show(ctx, large_area, |ui, bottom, opening| {

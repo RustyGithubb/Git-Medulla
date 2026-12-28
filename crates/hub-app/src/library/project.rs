@@ -6,12 +6,13 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use eframe::egui::{self, Color32, CornerRadius, Galley, Pos2, Rect, RichText, Shape, Stroke, StrokeKind, Vec2, pos2, vec2};
+use hub_core::projects::Kind;
 use hub_core::projects::engines::{self, Engine};
 use hub_core::projects::launch;
 use hub_core::vcs;
 
 use super::{
-    Info, Library, Pick, Row, ago,
+    Info, Library, Pick, Row, ago, already_open,
     branching::{self, Ask},
     documents::Chosen,
     engine_name, reserving,
@@ -107,6 +108,7 @@ impl Library {
     /// Renvoie la page suivante si l'utilisateur la quitte.
     pub fn project_page(&mut self, ui: &mut egui::Ui, file: &Path) -> Option<Page> {
         let ctx = ui.ctx().clone();
+        self.tab = Kind::of(file);
         self.reader = None;
         self.leave_hover(&ctx);
         self.cloning.seen(file);
@@ -122,7 +124,7 @@ impl Library {
                     let texture = self.cover.as_ref().filter(|c| c.file == file).and_then(|c| c.texture.as_ref());
                     let ours = |e: &Engine| row.engine.as_ref().is_ok_and(|o| o.dir == e.dir);
                     let state = State {
-                        others: self.installed.iter().filter(|e| !ours(e)).cloned().collect(),
+                        others: self.installed.iter().filter(|e| e.kind == row.project.kind() && !ours(e)).cloned().collect(),
                         chosen: self.engine_chosen.as_deref() == Some(file),
                         branching: self.branching.busy(file),
                         branch_error: self.branching.error(file),
@@ -206,7 +208,9 @@ impl Library {
             Action::WithCancel => self.own_engine(&ctx, file),
             Action::WithDone => self.engine_chosen = None,
             Action::WithPick => {
-                self.want = Some((Pick::OpenWith(file.to_path_buf()), t!("Dossier d'un autre moteur Unreal", "Folder of another Unreal engine").to_owned()));
+                let editor = Kind::of(file).editor();
+                let title = t!(format!("Dossier d'un autre moteur {editor}"), format!("Folder of another {editor} engine"));
+                self.want = Some((Pick::OpenWith(file.to_path_buf()), title));
                 ctx.request_repaint();
             }
             action => {
@@ -225,7 +229,8 @@ impl Library {
     pub fn leave(&mut self, file: &Path, keyboard: bool) -> Page {
         self.engine_error = None;
         self.returning = keyboard.then(|| file.to_path_buf());
-        Page::Library
+        // Son onglet a pu être retiré entre-temps.
+        Page::Library(if self.tab == Kind::Unity && !self.config.unity { Kind::Unreal } else { self.tab })
     }
 
     pub(super) fn pick_engine(&mut self, ctx: &egui::Context, i: usize) {
@@ -240,7 +245,7 @@ impl Library {
 /// Moteur demandé par un projet, ou le projet lui-même s'il n'en indique aucun.
 pub(super) fn engine_label(project: &hub_core::projects::Project) -> String {
     match &project.engine_association {
-        Some(id) if !engines::unspecified(project) => engine_name(id),
+        Some(id) if !engines::unspecified(project) => engine_name(project.kind(), id),
         _ => t!(format!("{} (version non indiquée)", project.name), format!("{} (version not given)", project.name)),
     }
 }
@@ -335,7 +340,7 @@ fn band(ui: &mut egui::Ui, row: &Row, state: &State, branch: &mut String) -> Opt
     }
     action = menu(ui, more, row, state, git).or(action);
 
-    let problem = row.project.problem.as_ref().or(row.engine.as_ref().err());
+    let problem = row.problem();
     // Boutons calés en bas à droite, avec la même marge partout.
     let corner = rect.max - Vec2::splat(1.0 + GAP);
     let button = Rect::from_min_max(corner - vec2(m.open, m.exchange.y), corner);
@@ -357,19 +362,21 @@ fn band(ui: &mut egui::Ui, row: &Row, state: &State, branch: &mut String) -> Opt
     alerts(ui, row, state).or(action)
 }
 
-/// « Ouvrir », en grand, et dessous la version d'Unreal, qui propose les autres.
+/// « Ouvrir », en grand, et dessous la version du moteur, qui propose les autres. Sans moteur : ouvre le dossier.
 fn open_button(ui: &mut egui::Ui, all: Rect, row: &Row, state: &State, problem: Option<&hub_core::Error>) -> Option<Action> {
-    let (rect, below) = all.split_top_bottom_at_y(all.bottom() - theme::ROW);
-    let (nw, sw) = (theme::RADIUS, 0);
+    let kind = row.project.kind();
+    let plain = kind == Kind::Plain;
+    let (rect, below) = all.split_top_bottom_at_y(all.bottom() - if plain { 0.0 } else { theme::ROW });
+    let (nw, sw) = (theme::RADIUS, if plain { theme::RADIUS } else { 0 });
     let top = CornerRadius { nw, ne: nw, sw, se: sw };
-    let other = engine_choice(ui, below, row, state);
+    let other = if plain { None } else { engine_choice(ui, below, row, state) };
     let opening = state.opening;
     let interrupted = matches!(state.server.and_then(|s| s.state.as_ref()), Some(Ok(Some(o))) if o.interrupted);
     let label = if opening { t!("Ouvert", "Opened") } else { t!("Ouvrir", "Open") };
-    let enabled = problem.is_none() && !opening && !state.receiving && !state.sending && !state.preparing && !state.branching && !interrupted;
+    let enabled = plain || (problem.is_none() && !opening && !state.receiving && !state.sending && !state.preparing && !state.branching && !interrupted);
     let resp = ui.interact(rect, ui.scope_id().with("ouvrir"), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
-    let tip = t!("Ouvrir dans Unreal", "Open in Unreal");
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tip));
+    let tip = if plain { t!("Ouvrir le dossier", "Open the folder").to_owned() } else { t!(format!("Ouvrir dans {}", kind.editor()), format!("Open in {}", kind.editor())) };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &tip));
     let mix = if resp.is_pointer_button_down_on() {
         0.10
     } else if resp.hovered() && enabled {
@@ -387,32 +394,33 @@ fn open_button(ui: &mut egui::Ui, all: Rect, row: &Row, state: &State, problem: 
     let (side, gap) = (theme::ICON_HUGE, theme::GAP);
     let text = p.layout_no_wrap(label.to_owned(), theme::title_font(theme::SECTION), ink);
     let top = rect.center().y - (side + gap + text.size().y) / 2.0;
-    icons::paint(p, Rect::from_center_size(pos2(rect.center().x, top + side / 2.0), Vec2::splat(side)), &icons::PLAY, ink);
+    icons::paint(p, Rect::from_center_size(pos2(rect.center().x, top + side / 2.0), Vec2::splat(side)), if plain { &icons::FOLDER } else { &icons::PLAY }, ink);
     p.galley(pos2(rect.center().x - text.size().x / 2.0, top + side + gap), text, ink);
     theme::focus_ring(p, &resp, rect, theme::RADIUS);
     if !enabled {
         resp.on_hover_text(match problem {
-            Some(e) => &e.message,
-            None if interrupted => t!("Récupération interrompue : clique d'abord sur Récupérer", "Interrupted update: click Get first"),
-            None if state.sending || state.preparing || state.branching => t!("Opération en cours : attends la fin", "Operation in progress: wait for the end"),
-            None if state.receiving => t!("Récupération en cours : attends la fin", "Update in progress: wait for the end"),
-            None => t!("Déjà ouvert dans Unreal", "Already open in Unreal"),
+            Some(e) => e.message.clone(),
+            None if interrupted => t!("Récupération interrompue : clique d'abord sur Récupérer", "Interrupted update: click Get first").to_owned(),
+            None if state.sending || state.preparing || state.branching => t!("Opération en cours : attends la fin", "Operation in progress: wait for the end").to_owned(),
+            None if state.receiving => t!("Récupération en cours : attends la fin", "Update in progress: wait for the end").to_owned(),
+            None => already_open(kind),
         });
         return other;
     }
     resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked().then_some(Action::Open).or(other)
 }
 
-/// Version d'Unreal du projet ; dépliée, elle propose d'ouvrir avec une autre.
+/// Version du moteur du projet ; dépliée, elle propose d'ouvrir avec une autre.
 fn engine_choice(ui: &mut egui::Ui, rect: Rect, row: &Row, state: &State) -> Option<Action> {
     let mut action = None;
     let version = match &row.engine {
         Ok(e) => e.version.to_string(),
-        Err(_) => row.project.engine_association.as_deref().map_or_else(|| "?".to_owned(), engine_name),
+        Err(_) => row.project.engine_association.as_deref().map_or_else(|| "?".to_owned(), |id| engine_name(row.project.kind(), id)),
     };
     let enabled = row.project.problem.is_none() && !state.opening && !state.branching && !state.receiving && !state.sending && !state.preparing && !state.picking;
     let resp = ui.interact(rect, ui.scope_id().with("autre moteur"), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
-    let tip = t!("Choisir la version d'Unreal", "Choose the Unreal version");
+    let editor = row.project.kind().editor();
+    let tip = t!(format!("Choisir la version d'{editor}"), format!("Choose the {editor} version"));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, format!("{tip} ({version})")));
     let sw = theme::RADIUS;
     let bottom = CornerRadius { nw: 0, ne: 0, sw, se: sw };
@@ -433,7 +441,7 @@ fn engine_choice(ui: &mut egui::Ui, rect: Rect, row: &Row, state: &State) -> Opt
     egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM_END).gap(theme::GAP_ICON).show(|ui| {
         ui.spacing_mut().item_spacing.y = theme::GAP_TIGHT;
         if let Ok(e) = &row.engine
-            && widgets::item(ui, &icons::CHECK, &format!("Unreal {}", e.version), &e.dir.display().to_string())
+            && widgets::item(ui, &icons::CHECK, &e.name(), &e.dir.display().to_string())
         {
             ui.close();
         }
@@ -441,8 +449,7 @@ fn engine_choice(ui: &mut egui::Ui, rect: Rect, row: &Row, state: &State) -> Opt
             ui.label(RichText::new(t!("Aucune autre version trouvée", "No other version found")).color(theme::TEXT_MUTED()));
         }
         for e in &state.others {
-            let label = format!("Unreal {}", e.version);
-            if ui.push_id(&e.dir, |ui| widgets::item(ui, &icons::CUBE, &label, &e.dir.display().to_string())).inner {
+            if ui.push_id(&e.dir, |ui| widgets::item(ui, &icons::CUBE, &e.name(), &e.dir.display().to_string())).inner {
                 action = Some(Action::With(e.clone()));
                 ui.close();
             }
@@ -668,7 +675,8 @@ fn menu(ui: &mut egui::Ui, rect: Rect, row: &Row, state: &State, git: bool) -> O
     let dir = row.project.file.parent().unwrap_or(&row.project.file).display().to_string() + &weight(state);
     let idle = !state.receiving && !state.sending && !state.branching && !state.server.is_some_and(Server::checking);
     let all = [
-        (true, &icons::FOLDER, t!("Ouvrir le dossier", "Open the folder"), dir, Action::Folder),
+        // Sans moteur, c'est déjà le grand bouton.
+        (row.project.kind() != Kind::Plain, &icons::FOLDER, t!("Ouvrir le dossier", "Open the folder"), dir, Action::Folder),
         (idle && server.is_some_and(|o| o.remote), &icons::REFRESH, t!("Vérifier le serveur", "Check the server"), check, Action::Check),
         (server.is_some_and(|o| o.remote) && !state.branching, &icons::BOOKMARK, t!("Réservations", "Reservations"), String::new(), Action::Reservations),
         (git && server.is_some() && !state.branching, &icons::SLIDERS, t!("Vérifier la configuration", "Check the setup"), String::new(), Action::Setup),
@@ -698,20 +706,20 @@ fn alerts(ui: &mut egui::Ui, row: &Row, state: &State) -> Option<Action> {
     let bad = theme::DANGER();
     // Le choix est déjà fait, et Ouvrir disponible : ce n'est qu'un avertissement.
     if let Ok(e) = &row.engine
-        && let Some((major, minor)) = engines::differs(&row.project, e).filter(|_| state.chosen)
+        && let Some((from, newer)) = engines::differs(&row.project, e).filter(|_| state.chosen)
     {
-        let text = if (e.version.major, e.version.minor) > (major, minor) {
+        let text = if newer {
             t!(
-                format!("Ce projet vient de la {major}.{minor} : les assets enregistrés avec {} ne s'ouvriront plus dedans. Garde une copie, ou crée une branche.", e.version),
-                format!("This project comes from {major}.{minor}: assets saved with {} will no longer open in it. Keep a copy, or create a branch.", e.version)
+                format!("Ce projet vient de la {from} : les assets enregistrés avec {} ne s'ouvriront plus dedans. Garde une copie, ou crée une branche.", e.version),
+                format!("This project comes from {from}: assets saved with {} will no longer open in it. Keep a copy, or create a branch.", e.version)
             )
         } else {
             t!(
-                format!("Ce projet vient de la {major}.{minor}, plus récente : certains assets risquent de manquer dans l'éditeur."),
-                format!("This project comes from {major}.{minor}, which is newer: some assets may be missing in the editor.")
+                format!("Ce projet vient de la {from}, plus récente : certains assets risquent de manquer dans l'éditeur."),
+                format!("This project comes from {from}, which is newer: some assets may be missing in the editor.")
             )
         };
-        let title = t!(format!("Ce projet utilise maintenant Unreal {}", e.version), format!("This project now uses Unreal {}", e.version));
+        let title = t!(format!("Ce projet utilise maintenant {}", e.name()), format!("This project now uses {}", e.name()));
         widgets::banner(ui, &icons::CUBE, theme::ACCENT(), &title, &text, |ui| {
             ui.horizontal(|ui| {
                 if ui.button(t!("Compris", "Got it")).clicked() {
@@ -731,13 +739,13 @@ fn alerts(ui: &mut egui::Ui, row: &Row, state: &State) -> Option<Action> {
             widgets::error_detail(ui, &f.error);
         });
     }
-    if let Some(e) = row.project.problem.as_ref().or(row.engine.as_ref().err()) {
+    if let Some(e) = row.problem() {
         widgets::banner(ui, &icons::WARNING, bad, &e.message, "", |ui| {
             if row.project.problem.is_none() && ui.add_enabled(!state.picking, egui::Button::new(t!("Choisir un dossier…", "Choose a folder…"))).clicked() {
                 action = Some(Action::Engine);
             }
             for e in state.others.iter().filter(|_| row.project.problem.is_none()) {
-                if ui.button(t!(format!("Utiliser Unreal {}", e.version), format!("Use Unreal {}", e.version))).clicked() {
+                if ui.button(t!(format!("Utiliser {}", e.name()), format!("Use {}", e.name()))).clicked() {
                     action = Some(Action::With(e.clone()));
                 }
             }

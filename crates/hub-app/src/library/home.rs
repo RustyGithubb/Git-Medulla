@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
+use hub_core::projects::Kind;
 use hub_core::vcs::Version;
 use hub_core::{Result, vcs};
 
@@ -23,11 +24,11 @@ const VERSION_H: f32 = 2.0 * theme::ROW + 2.0 * theme::GAP + theme::GAP_TIGHT;
 const AVATAR: f32 = 23.0;
 /// Bas d'une carte : nom, puis états.
 const BAND: f32 = theme::ROW_TALL;
-/// Hauteur de la ligne du titre.
-const TITLE: f32 = theme::PAGE + theme::GAP;
 /// Au-delà, les projets ne sont plus vraiment récents.
 const RECENT: usize = 10;
 const LATEST: usize = 12;
+/// Lettres du titre : 30 % de vide en moins entre elles, en part de sa taille.
+const TIGHT: f32 = -0.03;
 /// Durée du repli de la rangée des versions, en secondes.
 const FOLD: f32 = 0.3;
 /// Hauteur dont une carte se soulève au survol, et durée, en secondes.
@@ -50,12 +51,19 @@ pub(super) enum Filter {
 
 #[derive(Default)]
 pub(super) struct Home {
+    pub tab: Kind,
     /// Carte survolée à cette image.
     hovered: std::cell::RefCell<Option<PathBuf>>,
     /// Place du ⋯ dont le menu est ouvert, à cette image.
     pub anchor: std::cell::Cell<Option<Rect>>,
     pub filter: Filter,
     pub query: String,
+}
+
+impl Home {
+    pub fn new(tab: Kind) -> Home {
+        Home { tab, ..Default::default() }
+    }
 }
 
 /// Demandé depuis la rangée des dernières versions.
@@ -77,6 +85,7 @@ enum Action {
 /// Ce que montre une carte.
 #[derive(Default)]
 struct State<'a> {
+    kind: Kind,
     name: &'a str,
     signs: Vec<Sign>,
     bubbles: Vec<Sign>,
@@ -96,6 +105,9 @@ struct State<'a> {
 impl Library {
     fn matches(&self, i: usize, filter: Filter) -> bool {
         let file = &self.rows[i].project.file;
+        if Kind::of(file) != self.tab {
+            return false;
+        }
         let hidden = self.config.hidden.contains(file);
         let git = || self.infos.get(file).and_then(|i| i.git.as_ref()).and_then(|g| g.as_ref().ok());
         match filter {
@@ -203,23 +215,27 @@ impl Library {
         None
     }
 
+    /// Le titre seul sur sa ligne, réduit s'il ne tient pas ; filtres et outils dessous.
     fn header(&mut self, ui: &mut egui::Ui) {
-        let title = |ui: &mut egui::Ui| ui.label(RichText::new(t!("Projets", "Projects")).font(theme::title_font(theme::PAGE)));
-        // Le titre et les outils d'abord ; sans la place, les filtres passent dessous.
-        if ui.available_width() < theme::NARROW_W - 2.0 * theme::EDGE {
-            ui.scope(|ui| {
-                ui.spacing_mut().item_spacing.y = GAP;
-                widgets::ends(ui, "outils", TITLE, self, |_, ui| _ = title(ui), Library::tools);
-                ui.horizontal(|ui| self.filters(ui));
-            });
-        } else {
-            let left = |l: &mut Library, ui: &mut egui::Ui| {
-                title(ui);
-                ui.add_space(theme::GAP_INSET);
-                l.filters(ui);
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = GAP;
+            let text = match self.tab {
+                Kind::Unreal => t!("PROJETS UNREAL ENGINE", "UNREAL ENGINE PROJECTS"),
+                Kind::Unity => t!("PROJETS UNITY", "UNITY PROJECTS"),
+                Kind::Plain => t!("PROJETS", "PROJECTS"),
             };
-            widgets::ends(ui, "outils", TITLE, self, left, Library::tools);
-        }
+            let room = ui.available_width();
+            let long = ui.painter().layout_no_wrap(text.to_owned(), theme::title_font(theme::PAGE), theme::TEXT()).size().x;
+            let size = (theme::PAGE * (room / long).min(1.0)).floor();
+            ui.add(egui::Label::new(RichText::new(text).font(theme::title_font(size)).extra_letter_spacing(TIGHT * size)).extend());
+            // Sans la place, les filtres passent sous les outils.
+            if room < theme::NARROW_W - 2.0 * theme::EDGE {
+                widgets::ends(ui, "outils", theme::ROW, self, |_, _| {}, Library::tools);
+                ui.horizontal(|ui| self.filters(ui));
+            } else {
+                widgets::ends(ui, "outils", theme::ROW, self, Library::filters, Library::tools);
+            }
+        });
     }
 
     fn filters(&mut self, ui: &mut egui::Ui) {
@@ -281,17 +297,19 @@ impl Library {
 
     fn nothing(&mut self, ui: &mut egui::Ui) {
         let searching = self.scanning.is_some();
+        let none = !self.rows.iter().any(|r| r.project.kind() == self.tab);
         let text = match () {
-            () if searching => t!("Recherche des projets…", "Looking for projects…"),
-            () if !self.home.query.trim().is_empty() => t!("Aucun projet ne porte ce nom", "No project has this name"),
-            () if self.rows.is_empty() => t!("Aucun projet Unreal dans tes dossiers", "No Unreal project in your folders"),
-            () => t!("Tous tes projets sont masqués", "All your projects are hidden"),
+            () if searching => t!("Recherche des projets…", "Looking for projects…").to_owned(),
+            () if !self.home.query.trim().is_empty() => t!("Aucun projet ne porte ce nom", "No project has this name").to_owned(),
+            () if none && self.tab == Kind::Plain => t!("Aucun autre projet sous Git dans tes dossiers", "No other project under Git in your folders").to_owned(),
+            () if none => t!(format!("Aucun projet {} dans tes dossiers", self.tab.editor()), format!("No {} project in your folders", self.tab.editor())),
+            () => t!("Tous tes projets sont masqués", "All your projects are hidden").to_owned(),
         };
         let mut add = false;
         ui.vertical_centered(|ui| {
             ui.add_space((ui.available_height() * (1.0 - theme::GOLDEN) - theme::GAP_BLOCK).max(theme::GAP_INSET));
             ui.label(RichText::new(text).font(theme::title_font(theme::SECTION)).color(theme::TEXT_MUTED()));
-            if self.rows.is_empty() && !searching {
+            if none && !searching {
                 add = self.add_button(ui, true);
             }
         });
@@ -449,6 +467,7 @@ impl Library {
                     let owner = &e.project.repository.owner;
                     let place = t!(format!("Sur GitHub, chez {owner}"), format!("On GitHub, by {owner}"));
                     let state = State {
+                        kind: self.tab,
                         name: &e.project.name,
                         signs: vec![(&icons::CLOUD, theme::TEXT_MUTED(), place)],
                         images: e.images.as_ref().map(|[sharp, frosted]| [sharp, frosted]).map_or([None; 2], |i| i.map(Some)),
@@ -479,6 +498,7 @@ impl Library {
         let file: &PathBuf = &row.project.file;
         let info = self.infos.get(file);
         let state = State {
+            kind: row.project.kind(),
             name: &row.project.name,
             signs: signs(row, info),
             bubbles: bubbles(info),
@@ -591,29 +611,35 @@ fn line(ui: &egui::Ui, at: egui::Pos2, text: &str, font: FontId, color: Color32,
     ui.painter().galley(at - vec2(0.0, galley.size().y / 2.0), galley, color);
 }
 
-/// Logo d'Unreal, blanc sur fond transparent. Marque d'Epic Games, ici pour désigner ses projets.
-fn logo(ctx: &egui::Context) -> egui::TextureHandle {
-    let key = egui::Id::unique("logo_unreal");
-    if let Some(t) = ctx.data(|d| d.get_temp(key)) {
-        return t;
-    }
-    let image = image::load_from_memory(include_bytes!("../../assets/unreal.png")).expect("image livrée avec l'app").to_rgba8();
-    let size = [image.width() as usize, image.height() as usize];
-    let options = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
-    let texture = ctx.load_texture("logo_unreal", egui::ColorImage::from_rgba_unmultiplied(size, &image), options);
-    ctx.data_mut(|d| d.insert_temp(key, texture.clone()));
-    texture
+/// Logo du moteur, ou de Git sans moteur (Jason Long, CC BY 3.0). Marques d'Epic Games et d'Unity Technologies, ici pour
+/// désigner leurs projets.
+pub fn logo(p: &egui::Painter, rect: Rect, kind: Kind, color: Color32) {
+    let file: &[u8] = match kind {
+        Kind::Unreal => include_bytes!("../../assets/unreal.png"),
+        Kind::Unity => include_bytes!("../../assets/unity.png"),
+        Kind::Plain => include_bytes!("../../assets/git.png"),
+    };
+    let key = egui::Id::unique(("logo", kind));
+    let texture = p.ctx().data(|d| d.get_temp::<egui::TextureHandle>(key)).unwrap_or_else(|| {
+        // Blanc sur fond transparent : la couleur vient au dessin.
+        let image = image::load_from_memory(file).expect("image livrée avec l'app").to_rgba8();
+        let size = [image.width() as usize, image.height() as usize];
+        let options = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
+        let texture = p.ctx().load_texture(kind.editor(), egui::ColorImage::from_rgba_unmultiplied(size, &image), options);
+        p.ctx().data_mut(|d| d.insert_temp(key, texture.clone()));
+        texture
+    });
+    p.image(texture.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), color);
 }
 
-/// Image qui remplit `rect`, ou le logo d'Unreal sur fond noir.
-pub(super) fn picture(p: &egui::Painter, rect: Rect, radius: CornerRadius, image: Option<&egui::TextureHandle>) {
+/// Image qui remplit `rect`, ou le logo du moteur sur fond noir.
+pub(super) fn picture(p: &egui::Painter, rect: Rect, radius: CornerRadius, image: Option<&egui::TextureHandle>, kind: Kind) {
     match image {
         Some(t) => _ = p.add(egui::epaint::RectShape::filled(rect, radius, Color32::WHITE).with_texture(t.id(), cover_uv(t.size_vec2(), rect.size()))),
         None => {
             p.rect_filled(rect, radius, Color32::BLACK);
             let side = (rect.size().min_elem() * (1.0 - theme::GOLDEN)).round();
-            let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            p.image(logo(p.ctx()).id(), Rect::from_center_size(rect.center(), Vec2::splat(side)), all, theme::TEXT());
+            logo(p, Rect::from_center_size(rect.center(), Vec2::splat(side)), kind, theme::TEXT());
         }
     }
 }
@@ -672,7 +698,7 @@ type Sign = (&'static Icon, Color32, String);
 /// États à montrer : icône, couleur, et les mots de la bulle.
 fn signs(row: &Row, info: Option<&Info>) -> Vec<Sign> {
     let mut list = Vec::new();
-    if let Some(e) = row.project.problem.as_ref().or(row.engine.as_ref().err()) {
+    if let Some(e) = row.problem() {
         list.push((&icons::WARNING, theme::DANGER(), e.message.clone()));
     }
     let git: Option<&Result<Option<vcs::Status>>> = info.and_then(|i| i.git.as_ref());
@@ -788,7 +814,7 @@ fn card(ui: &mut egui::Ui, state: &State, width: f32, hero: bool) -> (Option<Act
             part(sharp, rect.with_max_y(image.bottom()), TOP);
             part(frosted, rect.with_min_y(image.bottom()), CornerRadius { nw: 0, ne: 0, sw: round, se: round });
         }
-        [sharp, _] => picture(p, image, TOP, sharp),
+        [sharp, _] => picture(p, image, TOP, sharp, state.kind),
     }
 
     // Bas de la carte, toujours lisible.

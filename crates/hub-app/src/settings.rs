@@ -1,6 +1,7 @@
 //! Panneau Réglages, ouvert et fermé par la pilule ⚙️ ; Échap ou un clic à côté le ferment aussi.
 
 use eframe::egui::{self, RichText, Stroke};
+use hub_core::projects::Kind;
 
 use crate::library::Library;
 use crate::matiere::{self, Matiere};
@@ -37,7 +38,8 @@ impl SettingsPanel {
                 group(ui, t!("Mises à jour", "Updates"), |ui| updater.show(ui, library.working()));
                 group(ui, t!("Dossiers scannés", "Scanned folders"), |ui| library.dirs_settings(ui));
                 group(ui, "GitHub", |ui| library.online_settings(ui));
-                group(ui, t!("Moteurs Unreal", "Unreal engines"), |ui| library.engines_settings(ui));
+                group(ui, t!("Moteurs Unreal", "Unreal engines"), |ui| library.engines_settings(ui, Kind::Unreal));
+                group(ui, "Unity", |ui| library.unity_settings(ui));
                 appearance(ui, prefs, matiere);
             });
         });

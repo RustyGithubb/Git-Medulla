@@ -15,7 +15,7 @@ path = "src/main.rs"
 directories = "6"
 eframe = { version = "0.37", features = ["glow"] }
 hub-core = { path = "../hub-core" }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
 # Aperçus et lecture des PDF ; version figée, voir docs/decision-pdf.md.
 hayro = "=0.10.0"
 raw-window-handle = "0.6"

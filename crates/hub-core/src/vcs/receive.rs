@@ -87,13 +87,13 @@ pub struct Accepted {
 /// Où et comment récupérer.
 #[derive(Clone)]
 pub struct Place {
-    /// Le `.uproject`.
+    /// Le fichier qui désigne le projet, à sa racine.
     pub project: PathBuf,
     /// Dossier des copies de secours, commun à tous les projets.
     pub backups: PathBuf,
     /// Auteur, si des versions d'ici et du serveur doivent être réunies.
     pub signature: Signature,
-    /// Unreal est-il ouvert sur ce projet ? Relu juste avant de remplacer.
+    /// L'éditeur est-il ouvert sur ce projet ? Relu juste avant de remplacer.
     pub in_use: fn(&Path) -> bool,
 }
 
@@ -110,7 +110,7 @@ pub struct Prepared {
     pub plan: Option<Plan>,
     /// Une récupération interrompue vient d'être annulée.
     pub repaired: Option<Repair>,
-    /// Unreal est ouvert sur ce projet.
+    /// Le projet est ouvert dans son éditeur.
     pub in_use: bool,
 }
 
@@ -518,7 +518,7 @@ pub(super) fn bring(context: &mut Context, place: &Place, dir: &Path, shown: &Pl
     }
     context.check()?;
     if (place.in_use)(&place.project) {
-        return Err(Failure::new(Kind::InUse, "Unreal ouvert"));
+        return Err(Failure::new(Kind::InUse, "éditeur ouvert"));
     }
     // Un téléchargement peut durer : des fichiers ont pu être enregistrés pendant ce temps.
     let again = checked(&git, dir, &root, plan, accepted)?;
@@ -610,7 +610,7 @@ fn apply(context: &Context, git: &Git, root: &Path, place: &Place, work: &Work, 
             };
         }
         Err(e) => {
-            failure.error.message += " Le projet est à moitié mis à jour : n'ouvre pas Unreal et réessaie, Git Medulla remettra tout en ordre.";
+            failure.error.message += " Le projet est à moitié mis à jour : ne l'ouvre pas et réessaie, Git Medulla remettra tout en ordre.";
             failure.error.detail += &format!("\n{}", e.error.detail);
             if let Some(dir) = &trace.backup {
                 failure.error.detail += &format!("\nCopies de secours : {}", dir.display());
@@ -876,7 +876,7 @@ pub(super) fn repair(context: &mut Context, place: &Place, root: &Path) -> Resul
         return Ok(None);
     };
     if (place.in_use)(&place.project) {
-        return Err(Failure::new(Kind::InUse, "Unreal ouvert, récupération interrompue à remettre en ordre"));
+        return Err(Failure::new(Kind::InUse, "éditeur ouvert, récupération interrompue à remettre en ordre"));
     }
     let cancel = context.finish_anyway();
     context.step(Step::Files);
@@ -938,7 +938,7 @@ pub(super) fn marker(git: &Git) -> crate::Result<PathBuf> {
 }
 
 pub(super) fn name(place: &Place) -> String {
-    place.project.file_stem().unwrap_or_default().to_string_lossy().into_owned()
+    crate::projects::name(&place.project)
 }
 
 pub(super) fn root(git: &Git) -> Result<PathBuf, Failure> {

@@ -10,15 +10,40 @@ use super::receive::{self, ChangeKind, Place};
 use super::send::{self, HEAVY, Order};
 use super::{Overview, backup, overview};
 use crate::Error;
+use crate::projects::Kind as Engine;
 
 /// Dossiers et fichiers qu'Unreal ou les outils recréent.
 const IGNORED: [&str; 11] = ["Binaries/", "DerivedDataCache/", "Intermediate/", "Saved/", ".vs/", ".idea/", "*.sln", "*.slnx", "*.suo", "*.VC.db", ".DS_Store"];
+
+/// La même chose pour Unity. Ses dossiers ne le sont qu'à la racine du projet : `Assets` peut avoir un `Library`.
+const UNITY_IGNORED: [&str; 16] = [
+    "/Library/",
+    "/Temp/",
+    "/[Oo]bj/",
+    "/Logs/",
+    "/UserSettings/",
+    "/Build/",
+    "/Builds/",
+    "/MemoryCaptures/",
+    "/Recordings/",
+    ".vs/",
+    ".idea/",
+    "*.csproj",
+    "*.sln",
+    "*.slnx",
+    "*.suo",
+    ".DS_Store",
+];
+
+/// Scènes et prefabs d'Unity : du texte, donc sans LFS, mais réservables en équipe. Pas `.asset` : l'éditeur récrit
+/// lui-même ceux de `ProjectSettings`, qu'une réservation mettrait en lecture seule.
+const UNITY_SHARED: [&str; 2] = ["unity", "prefab"];
 
 /// Assets d'Unreal : réservables en équipe.
 const ASSETS: [&str; 2] = ["uasset", "umap"];
 
 /// Autres fichiers lourds, impossibles à réunir ligne à ligne.
-const BINARIES: [&str; 40] = [
+pub(crate) const BINARIES: [&str; 40] = [
     "fbx", "abc", "blend", "max", "ma", "mb", "spp", "sbs", "sbsar", "ztl", "png", "jpg", "jpeg", "tga", "tif", "tiff", "exr", "hdr", "psd", "psb", "bmp", "dds", "ico", "wav",
     "mp3", "ogg", "flac", "aif", "mp4", "mov", "avi", "wmv", "webm", "bk2", "ttf", "otf", "pdf", "zip", "7z", "rar",
 ];
@@ -60,7 +85,7 @@ impl Check {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Setup {
-    /// En équipe : les assets d'Unreal sont marqués réservables.
+    /// En équipe : les assets du moteur sont marqués réservables.
     pub team: bool,
     /// Dépôt vide sur le serveur.
     pub address: Option<Address>,
@@ -78,24 +103,32 @@ pub struct Prepared {
     pub backup: Option<PathBuf>,
 }
 
-/// Les mêmes lignes, avec les assets d'Unreal réservables.
-pub fn for_team(additions: &[Addition]) -> Vec<Addition> {
+/// Les mêmes lignes, avec les assets du moteur réservables. `project` : son fichier.
+pub fn for_team(project: &Path, additions: &[Addition]) -> Vec<Addition> {
     let mut list = additions.to_vec();
     for line in list.iter_mut().filter(|a| a.name == ".gitattributes").flat_map(|a| &mut a.lines) {
         if ASSETS.iter().any(|e| line.split(' ').next().is_some_and(|p| covers(p, e))) {
             *line += " lockable";
         }
     }
+    if Engine::of(project) == Engine::Unity {
+        list.iter_mut().filter(|a| a.name == ".gitattributes").for_each(|a| a.lines.extend(shared()));
+    }
     list
+}
+
+fn shared() -> impl Iterator<Item = String> {
+    UNITY_SHARED.iter().map(|e| format!("*.{} lockable", any_case(e)))
 }
 
 /// Compare le projet à ce qu'il devrait avoir. N'écrit rien dedans.
 pub fn inspect(place: &Place, team: bool) -> Result<Check, Failure> {
     let dir = receive::folder(place)?;
     let repo = is_repo(&dir)?;
+    let engine = Engine::of(&place.project);
     let mut check = Check { repo, ..Default::default() };
     if !repo {
-        check.additions = additions(&dir, team)?;
+        check.additions = additions(&dir, &dir, engine, team)?;
         // Un dépôt d'essai, ailleurs : la liste est celle que Git aura vraiment.
         let trial = tempfile::tempdir().map_err(|e| Failure::from_io(e, "dossier d'essai"))?;
         let trial = Trial::new(&dir, trial, &check.additions)?;
@@ -117,13 +150,16 @@ pub fn inspect(place: &Place, team: bool) -> Result<Check, Failure> {
     }
     let git = Git::new(&dir)?;
     let root = receive::root(&git)?;
-    check.lfs = has_lfs(&root)?;
-    check.additions = additions(&root, team)?;
+    // Sans moteur, un dépôt garde ses propres règles.
+    check.lfs = engine == Engine::Plain || has_lfs(&root)?;
+    check.additions = additions(&root, &dir, engine, team)?;
     if let Some(name) = git::remote(&git)? {
         let address = git.run(&["remote", "get-url", "--", &name])?;
         check.remote = Some(super::redact::redact(String::from_utf8_lossy(&address).trim(), &[]));
     }
-    check.outside = git::without_lfs(&git, |p| extension(p).is_some_and(|e| ASSETS.contains(&e.as_str()) || BINARIES.contains(&e.as_str())))?;
+    if engine != Engine::Plain {
+        check.outside = git::without_lfs(&git, |p| extension(p).is_some_and(|e| ASSETS.contains(&e.as_str()) || BINARIES.contains(&e.as_str())))?;
+    }
     for (path, _) in git::pending(&git, &root)? {
         if let Ok(m) = root.join(&path).symlink_metadata()
             && m.len() > HEAVY
@@ -183,8 +219,18 @@ impl<'a> Trial<'a> {
     }
 }
 
-/// Lignes qui manquent à `.gitignore` et `.gitattributes`.
-fn additions(root: &Path, team: bool) -> Result<Vec<Addition>, Failure> {
+/// Lignes qui manquent à `.gitignore` et `.gitattributes`. `root` : racine du dépôt ; `dir` : dossier du projet.
+fn additions(root: &Path, dir: &Path, engine: Engine, team: bool) -> Result<Vec<Addition>, Failure> {
+    let (ignored, assets): (&[&str], &[&str]) = match engine {
+        Engine::Unreal => (&IGNORED, &ASSETS),
+        Engine::Unity => (&UNITY_IGNORED, &[]),
+        Engine::Plain => return Ok(Vec::new()),
+    };
+    // Le projet peut n'être qu'un dossier du dépôt.
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let inside = real(dir).strip_prefix(real(root)).map(|p| p.iter().map(|part| format!("{}/", part.to_string_lossy())).collect::<String>()).unwrap_or_default();
+    // Un nom de dossier n'est pas un motif.
+    let prefix: String = inside.chars().flat_map(|c| matches!(c, '\\' | '*' | '?' | '[' | ']').then_some('\\').into_iter().chain([c])).collect();
     let mut list = Vec::new();
     let read = |name: &str| match std::fs::read(root.join(name)) {
         // Un lien pourrait mener à un fichier privé, dont le contenu partirait avec le projet.
@@ -196,31 +242,55 @@ fn additions(root: &Path, team: bool) -> Result<Vec<Addition>, Failure> {
         Err(e) => Err(Failure::from_io(e, name)),
     };
     let text = read(".gitignore")?;
-    let known: Vec<&str> = text.iter().flat_map(|t| t.lines()).map(bare).collect();
-    let lines: Vec<String> = IGNORED.iter().filter(|l| !known.contains(&bare(l))).map(|l| (*l).to_owned()).collect();
+    let known: Vec<String> = text.iter().flat_map(|t| t.lines()).map(bare).collect();
+    // Règles valables dans tous les dossiers, et celles du projet quand il n'est qu'un dossier du dépôt.
+    let mut inner: Vec<String> = text.iter().flat_map(|t| t.lines()).filter(|l| !l.trim().trim_end_matches('/').contains('/')).map(bare).collect();
+    if !inside.is_empty() {
+        inner.extend(std::fs::read(dir.join(".gitignore")).iter().flat_map(|b| String::from_utf8_lossy(b).lines().map(bare).collect::<Vec<_>>()));
+    }
+    // « /Binaries/ » à la racine du dépôt ne dit rien d'un projet rangé plus bas.
+    let reaches = |l: &str| inside.is_empty() || l.starts_with('/');
+    let placed = |l: &str| l.strip_prefix('/').filter(|_| !inside.is_empty()).map_or_else(|| l.to_owned(), |l| format!("/{prefix}{l}"));
+    let lines: Vec<String> = ignored.iter().filter(|l| !inner.contains(&bare(l)) && !(reaches(l) && known.contains(&bare(&placed(l))))).map(|l| placed(l)).collect();
     if !lines.is_empty() {
         list.push(Addition { name: ".gitignore", exists: text.is_some(), lines });
     }
     let text = read(".gitattributes")?;
     let rules: Vec<&str> = text.iter().flat_map(|t| t.lines()).filter(|l| l.split_whitespace().any(|w| w == "filter=lfs")).filter_map(|l| l.split_whitespace().next()).collect();
     let mut lines = Vec::new();
-    for ext in ASSETS.iter().chain(&BINARIES) {
+    for ext in assets.iter().chain(&BINARIES) {
         // Majuscules et minuscules : Linux les distingue, et `.FBX` partirait sans LFS.
         if ![ext.to_string(), ext.to_uppercase()].iter().all(|e| rules.iter().any(|r| covers(r, e))) {
-            let any_case: String = ext.chars().map(|c| if c.is_ascii_alphabetic() { format!("[{c}{}]", c.to_ascii_uppercase()) } else { c.to_string() }).collect();
-            let lock = if team && ASSETS.contains(ext) { " lockable" } else { "" };
-            lines.push(format!("*.{any_case} filter=lfs diff=lfs merge=binary -text{lock}"));
+            let lock = if team && assets.contains(ext) { " lockable" } else { "" };
+            lines.push(format!("*.{} filter=lfs diff=lfs merge=binary -text{lock}", any_case(ext)));
         }
     }
     if !lines.is_empty() {
+        if team && engine == Engine::Unity {
+            lines.extend(shared());
+        }
         list.push(Addition { name: ".gitattributes", exists: text.is_some(), lines });
     }
     Ok(list)
 }
 
-/// « /Saved/* » et « Saved » désignent le même dossier que « Saved/ ».
-fn bare(line: &str) -> &str {
-    line.trim().trim_start_matches('/').trim_end_matches('*').trim_end_matches('/')
+/// « fbx » → « [fF][bB][xX] ».
+fn any_case(ext: &str) -> String {
+    ext.chars().map(|c| if c.is_ascii_alphabetic() { format!("[{c}{}]", c.to_ascii_uppercase()) } else { c.to_string() }).collect()
+}
+
+/// « /Saved/* », « [Ss]aved/ » et « Saved » désignent le même dossier que « Saved/ ».
+fn bare(line: &str) -> String {
+    let mut rest = line.trim().trim_start_matches('/').trim_end_matches('*').trim_end_matches('/');
+    let mut out = String::new();
+    while let Some((before, (set, after))) = rest.split_once('[').and_then(|(b, r)| Some((b, r.split_once(']')?))) {
+        out += before;
+        // Deux casses de la même lettre : la majuscule.
+        let same = set.chars().count() == 2 && set.to_lowercase().chars().collect::<std::collections::HashSet<_>>().len() == 1;
+        out += &if same { set.chars().take(1).flat_map(char::to_uppercase).collect() } else { format!("[{set}]") };
+        rest = after;
+    }
+    out + rest
 }
 
 /// Le motif `*.[uU]asset` couvre-t-il cette extension ?
@@ -256,10 +326,11 @@ pub(super) fn run(context: &mut Context, place: &Place, dir: &Path, order: &Setu
     if new && !place.signature.is_complete() {
         return Err(Failure::new(Kind::Signature, "nom ou e-mail vide"));
     }
-    if !has_lfs(dir)? {
+    let engine = Engine::of(&place.project);
+    if engine != Engine::Plain && !has_lfs(dir)? {
         return Err(Failure::new(Kind::MissingLfs, "git lfs version"));
     }
-    if additions(&root, order.team)? != order.additions {
+    if additions(&root, dir, engine, order.team)? != order.additions {
         return Err(Failure::new(Kind::Changed, "lignes à ajouter différentes de celles montrées"));
     }
     if !new {
@@ -415,7 +486,7 @@ mod tests {
     fn projet_neuf() {
         let p = Fresh::new();
         let check = inspect(&p.place(), true).unwrap();
-        assert_eq!(for_team(&inspect(&p.place(), false).unwrap().additions), check.additions);
+        assert_eq!(for_team(&p.dir.join("Jeu.uproject"), &inspect(&p.place(), false).unwrap().additions), check.additions);
         // Quatre fichiers ; les deux de réglages s'y ajouteront.
         assert!(!check.repo && check.lfs && check.files == 4 && check.weight == 9, "{check:?}");
         assert!(!p.dir.join(".git").exists() && !p.dir.join(".gitignore").exists(), "regarder n'écrit rien");
@@ -433,6 +504,65 @@ mod tests {
         assert!(git(&p.dir, &["check-attr", "lockable", "x.png"]).ends_with(": unspecified"));
         let check = inspect(&p.place(), true).unwrap();
         assert!(check.in_order(), "{check:?}");
+    }
+
+    #[test]
+    fn projet_unity() {
+        let p = Fresh::new();
+        std::fs::remove_dir_all(&p.dir).unwrap();
+        for name in ["ProjectSettings/ProjectVersion.txt", "Assets/Port.unity", "Assets/Library/a.cs", "Library/x.db", "Temp/a", "Jeu.csproj"] {
+            write_file(&p.dir, name, "x");
+        }
+        let place = Place { project: p.dir.join("ProjectSettings"), ..p.place() };
+        write_file(&p.dir, ".gitignore", "/[Ll]ibrary/\n[Tt]emp/\n");
+        let alone = inspect(&place, false).unwrap();
+        let check = inspect(&place, true).unwrap();
+        assert_eq!(for_team(&place.project, &alone.additions), check.additions);
+        assert!(!check.additions[0].lines.iter().any(|l| l.contains("ibrary") || l.contains("emp/")), "{:?}", check.additions[0]);
+        assert_eq!(alone.additions[1].lines.iter().filter(|l| l.contains("lockable")).count(), 0);
+        let (dir, order) = (p.dir.clone(), Setup { team: true, additions: check.additions, ..Default::default() });
+        wait(&mut Operation::start(&p.dir, || {}, move |c| run(c, &place, &dir, &order)).unwrap()).unwrap();
+        let list = git(&p.dir, &["ls-files"]);
+        assert_eq!(list.lines().collect::<Vec<_>>(), [".gitattributes", ".gitignore", "Assets/Library/a.cs", "Assets/Port.unity", "ProjectSettings/ProjectVersion.txt"]);
+        assert!(git(&p.dir, &["check-attr", "lockable", "Assets/Port.unity"]).ends_with(": set"));
+        assert_eq!(git(&p.dir, &["cat-file", "-p", "HEAD:Assets/Port.unity"]), "x", "du texte, sans LFS");
+    }
+
+    #[test]
+    fn projet_unity_dans_un_dossier_du_depot() {
+        let p = Fresh::new();
+        git(&p.dir, &["init", "-q", "-b", "main"]);
+        write_file(&p.dir, "Jeux/Phare/ProjectSettings/ProjectVersion.txt", "x");
+        let place = Place { project: p.dir.join("Jeux/Phare/ProjectSettings"), ..p.place() };
+        let check = inspect(&place, false).unwrap();
+        assert_eq!(check.additions[0].lines[0], "/Jeux/Phare/Library/");
+        assert!(check.additions[0].lines.contains(&"*.csproj".to_owned()));
+        write_file(&p.dir, ".gitignore", "/.vs/\n*.sln\n");
+        let lines = inspect(&place, false).unwrap().additions.remove(0).lines;
+        assert!(lines.contains(&".vs/".to_owned()) && !lines.contains(&"*.sln".to_owned()), "{lines:?}");
+        // Crochets dans le nom du dossier, et `[kK]` écrit avec le signe des kelvins.
+        write_file(&p.dir, "Jeu [proto]/ProjectSettings/ProjectVersion.txt", "x");
+        write_file(&p.dir, "Jeu [proto]/Library/x.db", "x");
+        write_file(&p.dir, ".gitignore", "[\u{212a}k]it/\n");
+        let place = Place { project: p.dir.join("Jeu [proto]/ProjectSettings"), ..p.place() };
+        let lines = inspect(&place, false).unwrap().additions.remove(0).lines;
+        write_file(&p.dir, ".gitignore", &lines.join("\n"));
+        git(&p.dir, &["check-ignore", "-q", "Jeu [proto]/Library/x.db"]);
+        // Les règles du dossier du projet comptent aussi.
+        write_file(&p.dir, ".gitignore", "");
+        write_file(&p.dir, "Jeu [proto]/.gitignore", "/[Ll]ibrary/\n");
+        let lines = inspect(&place, false).unwrap().additions.remove(0).lines;
+        assert!(!lines.iter().any(|l| l.contains("Library")), "{lines:?}");
+    }
+
+    #[test]
+    fn depot_sans_moteur_laisse_tel_quel() {
+        let p = Fresh::new();
+        git(&p.dir, &["init", "-q", "-b", "main"]);
+        git(&p.dir, &["add", "Content"]);
+        git(&p.dir, &["commit", "-qm", "sans LFS"]);
+        let check = inspect(&Place { project: p.dir.join(".git"), ..p.place() }, false).unwrap();
+        assert!(check.repo && check.lfs && check.additions.is_empty() && check.outside.is_empty(), "{check:?}");
     }
 
     #[test]

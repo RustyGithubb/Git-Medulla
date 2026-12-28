@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Margin};
 use hub_core::handoff::{Listener, Request};
+use hub_core::projects::Kind;
 
 use crate::account::Account;
 use crate::library::Library;
@@ -19,26 +20,28 @@ use crate::{sidebar, theme, titlebar};
 pub enum Page {
     /// Écran de connexion, sans pilules.
     Login,
-    Library,
-    /// Chemin du `.uproject`.
+    /// Un onglet par sorte de projets.
+    Library(Kind),
+    /// Fichier qui désigne le projet.
     Project(PathBuf),
     /// Projet du compte GitHub, absent de cette machine : adresse du dépôt.
     Online(String),
-    /// Lecteur : `.uproject` et document.
-    Document {
-        project: PathBuf,
-        file: PathBuf,
-    },
+    /// Lecteur : projet et document.
+    Document { project: PathBuf, file: PathBuf },
 }
 
 impl Page {
-    /// Pages de la barre de navigation.
-    pub const ALL: [Page; 1] = [Page::Library];
+    /// Pages de la barre de navigation. `unity` : cet onglet est montré.
+    pub fn tabs(unity: bool) -> impl Iterator<Item = Page> {
+        [Kind::Unreal, Kind::Unity, Kind::Plain].into_iter().filter(move |k| unity || *k != Kind::Unity).map(Page::Library)
+    }
 
     pub fn label(&self) -> &'static str {
         match self {
             Page::Login => t!("Connexion", "Sign in"),
-            Page::Library => t!("Bibliothèque", "Library"),
+            Page::Library(Kind::Unreal) => t!("Projets Unreal Engine", "Unreal Engine Projects"),
+            Page::Library(Kind::Unity) => t!("Projets Unity", "Unity Projects"),
+            Page::Library(Kind::Plain) => t!("Projets", "Projects"),
             Page::Project(_) | Page::Online(_) => t!("Projet", "Project"),
             Page::Document { .. } => t!("Document", "Document"),
         }
@@ -82,7 +85,7 @@ impl App {
         let notify = ctx.clone();
         let listener = settings.map(|dir| Listener::start(dir, move || notify.request_repaint()));
         App {
-            page: if account.signed_in() || library.config().without_account { Page::Library } else { Page::Login },
+            page: if account.signed_in() || library.config().without_account { Page::Library(Kind::Unreal) } else { Page::Login },
             transition: None,
             saved: prefs.clone(),
             prefs,
@@ -232,7 +235,7 @@ impl eframe::App for App {
         };
         if let Some(file) = scene {
             self.library.paint_scene(ui.painter(), window, corner, file, self.transition.as_ref().map_or(1.0, Transition::page_opacity));
-        } else if self.page == Page::Library {
+        } else if matches!(self.page, Page::Library(_)) {
             self.library.paint_hover(ui.painter(), window, corner, self.transition.as_ref().map_or(1.0, Transition::page_opacity));
         }
 
@@ -253,8 +256,8 @@ impl eframe::App for App {
                 ui.multiply_opacity(t.page_opacity());
             }
             let next = match &self.page {
-                Page::Login => self.account.login_page(ui, &mut self.library).then_some(Page::Library),
-                Page::Library => self.library.page(ui),
+                Page::Login => self.account.login_page(ui, &mut self.library).then_some(Page::Library(Kind::Unreal)),
+                Page::Library(kind) => self.library.page(ui, *kind),
                 Page::Project(file) => self.library.project_page(ui, file),
                 Page::Online(address) => self.library.online_page(ui, address),
                 Page::Document { project, file } => self.library.document_page(ui, project, file),
@@ -274,7 +277,7 @@ impl eframe::App for App {
             if self.account.pill(&ctx, window) || std::mem::take(&mut self.library.wants_account) {
                 self.account.toggle(&ctx);
             }
-            if let Some(page) = sidebar::pages(&ctx, window, &self.page) {
+            if let Some(page) = sidebar::pages(&ctx, window, &self.page, self.library.tab(), self.library.config().unity) {
                 self.go(&ctx, page);
             }
             if sidebar::gear(&ctx, window, self.settings.is_open(), self.updater.waiting()) {
@@ -282,6 +285,10 @@ impl eframe::App for App {
             }
         }
         self.settings.show(&ctx, &mut self.prefs, &self.matiere, &mut self.library, &mut self.updater, self.save_error.as_deref());
+        // L'onglet affiché vient d'être retiré dans les réglages.
+        if self.page == Page::Library(Kind::Unity) && !self.library.config().unity && self.transition.is_none() {
+            self.go(&ctx, Page::Library(Kind::Unreal));
+        }
         self.answer(&ctx);
         if let Some(page) = self.library.show_cloning(&ctx) {
             self.go(&ctx, page);
@@ -307,7 +314,7 @@ impl eframe::App for App {
         }
         titlebar::show(&ctx, window);
         // Après les réglages, qui se ferment aussi avec Échap.
-        if !matches!(self.page, Page::Library | Page::Login)
+        if !matches!(self.page, Page::Library(_) | Page::Login)
             && !popup
             && !self.settings.is_open()
             && !self.account.is_open()
@@ -327,7 +334,7 @@ impl eframe::App for App {
                 Page::Document { project, file } => self.library.leave_document(project, file, true),
                 Page::Project(file) => self.library.leave(file, true),
                 Page::Online(address) => self.library.leave(Path::new(address), true),
-                Page::Library | Page::Login => Page::Library,
+                Page::Library(_) | Page::Login => return,
             };
             self.go(&ctx, page);
         }

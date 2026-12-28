@@ -2,8 +2,10 @@
 
 use eframe::egui::{self, Color32, CornerRadius, Margin, Order, Painter, Pos2, Rect, Sense, Shadow, Stroke, vec2};
 
+use hub_core::projects::Kind;
+
 use crate::app::Page;
-use crate::theme;
+use crate::{library, theme};
 
 const PILL_W: f32 = theme::ROW_TALL;
 const BUTTON: f32 = theme::ROW_TALL - 2.0 * theme::GAP;
@@ -12,22 +14,20 @@ const SCREEN_MARGIN: f32 = theme::EDGE;
 /// Pilule Compte, sous la barre de titre.
 const ACCOUNT_TOP: f32 = theme::CONTENT_TOP;
 
-/// Pilule des pages ; renvoie la page cliquée.
-pub fn pages(ctx: &egui::Context, window: Rect, current: &Page) -> Option<Page> {
-    let n = Page::ALL.len() as f32;
+/// Pilule des pages ; renvoie la page cliquée. `tab` : onglet du projet affiché.
+pub fn pages(ctx: &egui::Context, window: Rect, current: &Page, tab: Kind, unity: bool) -> Option<Page> {
+    let n = Page::tabs(unity).count() as f32;
     let height = n * BUTTON + (n - 1.0) * PADDING + 2.0 * PADDING;
     let mut clicked = None;
     // Centrée, mais jamais sous la pilule ⚙️ ni sur la pilule Compte.
     let lowest = window.bottom() - 2.0 * SCREEN_MARGIN - PILL_W - height;
     let top = (window.center().y - height / 2.0).min(lowest).max(window.top() + ACCOUNT_TOP + PILL_W + SCREEN_MARGIN);
     pill(ctx, "nav_pages", Pos2::new(window.left() + SCREEN_MARGIN, top), |ui| {
-        for page in Page::ALL {
-            let icon = match page {
-                Page::Login | Page::Library | Page::Project(_) | Page::Online(_) | Page::Document { .. } => library_icon,
-            };
-            // La page d'un projet fait partie de la bibliothèque.
-            let on = page == *current || matches!((&page, current), (Page::Library, Page::Project(_) | Page::Online(_)));
-            if button(ui, page.label(), on, icon) {
+        for page in Page::tabs(unity) {
+            let Page::Library(kind) = page else { continue };
+            // La page d'un projet fait partie de son onglet.
+            let on = page == *current || (kind == tab && matches!(current, Page::Project(_) | Page::Online(_)));
+            if button(ui, page.label(), on, |p, r, c| library::logo(p, r, kind, c)) {
                 clicked = Some(page);
             }
         }
@@ -97,7 +97,7 @@ fn pill(ctx: &egui::Context, id: &str, pos: Pos2, body: impl FnOnce(&mut egui::U
     });
 }
 
-fn button(ui: &mut egui::Ui, label: &str, on: bool, icon: fn(&Painter, Rect, Color32)) -> bool {
+fn button(ui: &mut egui::Ui, label: &str, on: bool, icon: impl FnOnce(&Painter, Rect, Color32)) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(BUTTON, BUTTON), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
     let (fill, ink) = if on {
@@ -114,10 +114,6 @@ fn button(ui: &mut egui::Ui, label: &str, on: bool, icon: fn(&Painter, Rect, Col
     icon(ui.painter(), Rect::from_center_size(rect.center(), egui::Vec2::splat(theme::ICON_BIG)), ink);
     theme::focus_ring(ui.painter(), &resp, rect, radius);
     resp.on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-}
-
-fn library_icon(p: &Painter, r: Rect, c: Color32) {
-    crate::icons::paint(p, r, &crate::icons::HOME, c);
 }
 
 fn gear_icon(p: &Painter, r: Rect, c: Color32) {

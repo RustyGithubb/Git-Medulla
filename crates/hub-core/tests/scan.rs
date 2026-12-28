@@ -163,3 +163,42 @@ fn sous_dossier_interdit_signale() {
     assert_eq!(names(&s), ["Jeu"]);
     assert_eq!(s.warnings.len(), usize::from(!readable));
 }
+
+#[test]
+fn unity_et_depots_sans_moteur() {
+    use hub_core::projects::Kind;
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = tmp.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let repository = |path: &str| write(&format!("{path}/.git/HEAD"), "ref: refs/heads/main\n");
+    let unity = |path: &str| write(&format!("{path}/ProjectSettings/ProjectVersion.txt"), "m_EditorVersion: 2022.3.10f1\n");
+
+    unity("Phare");
+    // Les paquets d'Unity contiennent des exemples.
+    unity("Phare/Library/PackageCache/exemple");
+    repository("Équipe");
+    unity("Équipe/Client");
+    repository("Jeu");
+    add_project(&tmp.path().join("Jeu"), "Jeu");
+    repository("Jeu/Plugins/Outil");
+    repository("mon.app");
+    write("mon.app/Cargo.toml", "");
+    repository("mon.app/essais/copie");
+    add_project(&tmp.path().join("mon.app/tests/fixtures/Faux"), "Faux");
+    add_project(&tmp.path().join("mon.app/target/Copie"), "Copie");
+    // Un sous-module, et les outils d'un dossier caché.
+    write("module/.git", "gitdir: ../mon.app/.git/modules/module\n");
+    repository(".outils/extension");
+    fs::create_dir_all(tmp.path().join("faux/.git")).unwrap();
+
+    let s = run(&[tmp.path().into(), tmp.path().join("mon.app")]);
+    let found: Vec<_> = s.projects.iter().map(|p| (p.kind(), p.name.as_str(), p.engine_association.as_deref())).collect();
+    assert_eq!(
+        found,
+        [(Kind::Unity, "Client", Some("2022.3.10f1")), (Kind::Unreal, "Jeu", Some("5.7")), (Kind::Plain, "mon.app", None), (Kind::Unity, "Phare", Some("2022.3.10f1"))]
+    );
+    assert!(s.projects.iter().all(|p| p.problem.is_none()) && s.warnings.is_empty());
+}

@@ -1,4 +1,4 @@
-//! Projets Unreal du compte GitHub absents de cette machine : leur rangée sur l'accueil, et la page qui propose de les
+//! Projets du compte GitHub absents de cette machine : leur rangée sur l'accueil, et la page qui propose de les
 //! télécharger. Un projet est désigné par l'adresse de son dépôt, partout où un projet d'ici l'est par son fichier.
 
 use std::collections::HashSet;
@@ -170,7 +170,7 @@ impl Library {
             let github = github.clone();
             let job = Job::start(ctx, move || {
                 let file = github.picture(&project).ok()??;
-                let images = jobs::still(&file)?;
+                let images = jobs::still(&file, project.kind)?;
                 Some((file, images))
             });
             o.pictures.push((address, job));
@@ -180,9 +180,12 @@ impl Library {
     /// Projets en ligne à montrer sur l'accueil.
     pub(super) fn online_shown(&self) -> Vec<&Entry> {
         // Le même projet peut être ici sans venir de ce dépôt : une copie, une sauvegarde.
-        let here: HashSet<String> = self.rows.iter().map(|r| r.project.name.to_lowercase()).collect();
+        let here: HashSet<String> = self.rows.iter().filter(|r| r.project.kind() == self.tab).map(|r| r.project.name.to_lowercase()).collect();
         let shown = |e: &&Entry| {
-            !here.contains(&e.project.name.to_lowercase()) && !self.online.arrived.contains(e.address()) && hub_core::documents::matches(&e.project.name, &self.home.query)
+            e.project.kind == self.tab
+                && !here.contains(&e.project.name.to_lowercase())
+                && !self.online.arrived.contains(e.address())
+                && hub_core::documents::matches(&e.project.name, &self.home.query)
         };
         self.online.list.iter().filter(shown).collect()
     }
@@ -201,6 +204,7 @@ impl Library {
             self.cloning.reset();
         }
         if let Some(e) = &self.online.open {
+            self.tab = e.project.kind;
             let parent = self.config.scan_dirs.first().map(|d| d.display().to_string()).unwrap_or_default();
             self.cloning.prepare(&e.project.repository.name, parent);
         }
@@ -209,13 +213,14 @@ impl Library {
     /// Image en grand et fond de la page, dès que l'image est là.
     fn online_images(&mut self, ctx: &egui::Context, address: &Path) {
         let Some(image) = self.online_image(address) else { return };
+        let kind = self.tab;
         if self.scene.as_ref().is_none_or(|s| s.file != address) {
             let texture = self.hovered_scene(address);
-            let job = texture.is_none().then(|| jobs::scene_of(ctx, image.clone()));
+            let job = texture.is_none().then(|| jobs::scene_of(ctx, image.clone(), kind));
             self.scene = Some(Cover { file: address.to_path_buf(), job, texture });
         }
         if self.cover.as_ref().is_none_or(|c| c.file != address) {
-            self.cover = Some(Cover { file: address.to_path_buf(), job: Some(jobs::cover_of(ctx, image)), texture: None });
+            self.cover = Some(Cover { file: address.to_path_buf(), job: Some(jobs::cover_of(ctx, image, kind)), texture: None });
         }
     }
 
@@ -282,10 +287,7 @@ impl Library {
     /// Interrupteur des réglages.
     pub fn online_settings(&mut self, ui: &mut egui::Ui) {
         let mut on = self.config.online;
-        let help = t!(
-            "Montre sur l'accueil tes projets Unreal en ligne qui ne sont pas sur cette machine",
-            "Shows on the home page your online Unreal projects that are not on this computer"
-        );
+        let help = t!("Montre sur l'accueil tes projets en ligne qui ne sont pas sur cette machine", "Shows on the home page your online projects that are not on this computer");
         if crate::matiere::interrupteur(ui, &mut on, t!("Projets sur GitHub", "Projects on GitHub"), help, theme::ACCENT(), true).changed() || on != self.config.online {
             self.change(|c| c.online = on);
             self.online.clear();
@@ -353,7 +355,7 @@ fn download(ui: &mut egui::Ui, rect: Rect, why: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hub_core::projects::Project;
+    use hub_core::projects::{Kind, Project};
 
     pub fn online(name: &str, size: Option<u64>) -> github::Online {
         let repository = github::Repository {
@@ -363,7 +365,7 @@ mod tests {
             updated: Some(std::time::SystemTime::now() - Duration::from_secs(90_000)),
             address: format!("https://github.com/sacha-exemple/{name}.git"),
         };
-        github::Online::new(name.into(), repository, size)
+        github::Online::new(Kind::Unreal, name.into(), repository, size)
     }
 
     fn library(names: &[&str]) -> Library {
@@ -398,7 +400,7 @@ mod tests {
     #[test]
     fn rangee_montree_selon_la_recherche_et_l_option() {
         let mut l = library(&["signal", "verger"]);
-        let row = |l: &mut Library| show(l, |l, ui| l.page(ui)).0;
+        let row = |l: &mut Library| show(l, |l, ui| l.page(ui, Kind::Unreal)).0;
         let text = row(&mut l);
         assert!(text.contains("Sur GitHub") && text.contains("signal") && text.contains("verger"), "{text}");
         l.home.query = "verg".into();
@@ -418,6 +420,39 @@ mod tests {
         l.update_online(&egui::Context::default());
         assert!(!row(&mut l).contains("Sur GitHub"));
         assert!(l.online.due, "rallumée, l'option relit la liste");
+    }
+
+    #[test]
+    fn chaque_projet_dans_son_onglet() {
+        let mut l = library(&["signal"]);
+        for (kind, name) in [(Kind::Unity, "balise"), (Kind::Plain, "outil")] {
+            let repository = online(name, None).repository;
+            l.online.list.push(Entry { project: github::Online::new(kind, name.into(), repository, None), file: None, images: None });
+        }
+        for (name, file) in [("Verger", "/p/Verger.uproject"), ("Phare", "/p/Phare/ProjectSettings"), ("mon.app", "/p/mon.app/.git")] {
+            let project = Project { name: name.into(), file: file.into(), engine_association: None, problem: None };
+            l.rows.push(Row { project, engine: Err(hub_core::Error::new("moteur introuvable", "")) });
+        }
+        let all = ["Verger", "signal", "Phare", "balise", "mon.app", "outil"];
+        for (kind, title, mine) in [(Kind::Unreal, "PROJETS UNREAL ENGINE", 0), (Kind::Unity, "PROJETS UNITY", 2), (Kind::Plain, "PROJETS", 4)] {
+            l.home.query = "reste d'un autre onglet".into();
+            l.home.tab = if kind == Kind::Unity { Kind::Plain } else { Kind::Unity };
+            let (text, _) = show(&mut l, |l, ui| l.page(ui, kind));
+            assert!(text.lines().any(|t| t == title), "{text}");
+            for (n, name) in all.iter().enumerate() {
+                assert_eq!(text.contains(name), (mine..mine + 2).contains(&n), "« {name} » dans {title} :\n{text}");
+            }
+        }
+        // Sans moteur, rien ne manque pour ouvrir, et le retour mène au bon onglet.
+        assert!(l.unopenable(1).is_some() && l.unopenable(2).is_none());
+        let (text, _) = show(&mut l, |l, ui| l.project_page(ui, Path::new("/p/mon.app/.git")));
+        assert!(text.contains("Ouvrir") && !text.contains("moteur introuvable") && !text.contains("Unreal"), "{text}");
+        assert_eq!(l.leave(Path::new("/p/mon.app/.git"), false), Page::Library(Kind::Plain));
+        show(&mut l, |l, ui| l.project_page(ui, Path::new("/p/Phare/ProjectSettings")));
+        assert_eq!(l.leave(Path::new("/p/Phare/ProjectSettings"), false), Page::Library(Kind::Unity));
+        l.config.unity = false;
+        assert_eq!(l.leave(Path::new("/p/Phare/ProjectSettings"), false), Page::Library(Kind::Unreal), "onglet retiré");
+        assert_eq!((Page::tabs(true).count(), Page::tabs(false).count()), (3, 2));
     }
 
     #[test]
