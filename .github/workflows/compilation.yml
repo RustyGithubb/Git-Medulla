@@ -117,6 +117,7 @@ jobs:
           mkdir -p git-medulla
           cp target/release/git-medulla target/release/hub-cli LICENSE git-medulla/
           install -m 755 installateur/install-linux.sh git-medulla/
+          install -m 644 crates/hub-app/assets/logo.png git-medulla/git-medulla.png
           cp -r docs/licences git-medulla/licences
           tar -czf git-medulla-rocky10.tar.gz git-medulla
       - uses: actions/upload-artifact@v7

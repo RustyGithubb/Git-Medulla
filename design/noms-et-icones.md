@@ -10,4 +10,4 @@ La disponibilité de ces noms n'est **pas vérifiée** (marques, dépôts GitHub
 | **Quai** | Les projets arrivent, partent, se synchronisent | [icones/quai.svg](icones/quai.svg) : caisses sur un quai | Court, évoque Récupérer et Envoyer | Peu parlant en anglais |
 | **Relais** | Passer le travail d'une machine ou d'une personne à l'autre | [icones/relais.svg](icones/relais.svg) : deux flèches croisées | Parle de l'équipe et de la synchronisation (étapes 2 et 3) | Icône proche des symboles « synchroniser », moins identitaire |
 
-Les icônes sont monochromes et sans lien avec les logos d'Unreal, d'Epic ou de GitHub. L'icône d'application (256 px, `.ico`) sera dessinée à partir de la proposition retenue, en `TEXT` sur `BG`.
+Les icônes sont monochromes et sans lien avec les logos d'Unreal, d'Epic ou de GitHub. **Icône d'application** : une colonne vertébrale blanche de quatre vertèbres, dont une se prolonge en branche Git, sur un carré arrondi noir. Source : `crates/hub-app/assets/logo.svg` ; `logo.png` (fenêtre, menu Linux) et `logo.ico` (Windows) en sont tirés.

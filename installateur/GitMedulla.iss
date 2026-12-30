@@ -23,6 +23,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\sortie
 OutputBaseFilename=git-medulla-{#AppVersion}-installateur
+SetupIconFile=..\crates\hub-app\assets\logo.ico
 UninstallDisplayIcon={app}\git-medulla.exe
 UninstallDisplayName=Git Medulla
 LicenseFile=..\LICENSE

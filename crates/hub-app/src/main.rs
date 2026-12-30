@@ -27,6 +27,8 @@ mod verre;
 mod widgets;
 
 const NAME: &str = "Git Medulla";
+/// Icône de la fenêtre ; `logo.png` et `logo.ico` sont tirés de `assets/logo.svg`.
+const LOGO: &[u8] = include_bytes!("../assets/logo.png");
 
 fn main() -> eframe::Result<()> {
     update::remember();
@@ -36,6 +38,7 @@ fn main() -> eframe::Result<()> {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title(NAME)
             .with_app_id("git-medulla")
+            .with_icon(eframe::icon_data::from_png_bytes(LOGO).unwrap_or_default())
             .with_inner_size([1280.0, 800.0])
             // 1024 × 640 pixels avec un affichage à 150 %.
             .with_min_inner_size([683.0, 427.0])
