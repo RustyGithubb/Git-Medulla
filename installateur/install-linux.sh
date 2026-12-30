@@ -3,7 +3,7 @@
 #   ./git-medulla/install-linux.sh
 # - programmes : ~/.local/bin (modifiable : la mise à jour depuis l'app fonctionne)
 # - lanceur    : ~/.local/share/applications/git-medulla.desktop
-# - icône      : ~/.local/share/icons/hicolor/256x256/apps/git-medulla.png
+# - icône      : ~/.local/share/icons/hicolor/256x256/apps/gitmedulla.png
 # Relançable sans risque. Les réglages et les copies de secours ne sont pas touchés.
 set -eu
 
@@ -24,7 +24,8 @@ for f in hub-cli git-medulla; do
   mv -f "$bin/.$f.nouveau" "$bin/$f"
 done
 
-install -m 644 "$ici/git-medulla.png" "$icones/git-medulla.png"
+# Sans tiret : KDE couperait « git-medulla » au tiret et prendrait l'icône « git » du thème.
+install -m 644 "$ici/git-medulla.png" "$icones/gitmedulla.png"
 
 cat > "$apps/git-medulla.desktop" <<FIN
 [Desktop Entry]
@@ -32,7 +33,7 @@ Type=Application
 Name=Git Medulla
 Comment=Projets Unreal : versions, documents et tâches
 Exec="$bin/git-medulla"
-Icon=git-medulla
+Icon=gitmedulla
 Terminal=false
 Categories=Development;
 StartupWMClass=git-medulla

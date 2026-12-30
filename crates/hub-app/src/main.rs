@@ -7,6 +7,8 @@ mod i18n;
 
 mod account;
 mod app;
+#[cfg(target_os = "linux")]
+mod desktop_icon;
 mod icons;
 mod jobs;
 mod library;
@@ -33,6 +35,8 @@ const LOGO: &[u8] = include_bytes!("../assets/logo.png");
 fn main() -> eframe::Result<()> {
     update::remember();
     hub_core::paths::adopt_former();
+    #[cfg(target_os = "linux")]
+    desktop_icon::refresh(LOGO);
     let renderer = renderer();
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
